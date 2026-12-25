@@ -1,0 +1,40 @@
+// All global state lives here.
+#include "app.h"
+
+std::vector<std::shared_ptr<Doc>> docs;
+int current = 0, nextId = 1, selectTab = -1;
+std::string status = "File > Open, or press REC";
+SDL_AudioDeviceID dev = 0, mic = 0;
+int devRate = 0;
+std::atomic<bool> playing{false}, looping{false};
+std::atomic<size_t> playPos{0};
+Timeline playing_song;
+size_t playStart = 0, playEnd = 0;
+std::atomic<float> monitorDb{-6.0f};
+int DEVICE_FRAMES = 2048;
+std::atomic<uint64_t> fed{0}, stamp{0}, lastBlock{0};
+bool recording = false;
+std::vector<float> take;
+int micChannels = 2, micRate = 48000;
+std::vector<Voice> voices;
+bool mtMode = false;
+std::atomic<bool> mtPlaying{false};
+size_t startOff = 0, head = 0, recAt = 0;
+std::function<bool(const char*)> dialogAction;
+std::string dialogSuggest;
+ImFont* bigFont = nullptr;
+bool wantOpen = false, wantSaveAs = false, wantQuit = false, quit = false;
+int closing = -1;
+std::vector<Track> tracks;
+std::vector<std::vector<Track>> mtUndo, mtRedo;
+int armed = 0, selTrack = 0, selClip = -1;
+size_t loopA = 0, loopB = 0;
+float pps = 100, scrollSec = 0, bpm = 120;
+bool snap = true, mtModified = false;
+std::vector<MtClipEntry> mtClip;
+std::vector<Doc*> groupSel;
+std::atomic<float> vuL[64], vuR[64];
+std::string projectPath;
+std::map<int, Cache> cache;
+std::vector<std::pair<float, float>> takePeaks;
+ClipboardData clipboard;

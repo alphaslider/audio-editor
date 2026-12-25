@@ -1,0 +1,174 @@
+#include "app.h"
+
+Cache& cached(const Doc& d) {              // flat stereo at the session rate
+    Cache& c = cache[d.id];
+    if (c.version == d.version) return c;
+    auto flat = std::make_shared<std::vector<float>>();
+    for (auto& k : d.song)
+        flat->insert(flat->end(), k.src->begin() + k.start * 2, k.src->begin() + (k.start + k.len) * 2);
+    c.audio = flat;
+    if (d.rate != SR && !flat->empty())
+        if (Buffer b = convert(flat->data(), flat->size() * 4, AUDIO_F32SYS, 2, d.rate, SR)) c.audio = b;
+    c.peaks.assign((c.audio->size() / 2 + 255) / 256, {0.f, 0.f});
+    for (size_t i = 0; i < c.audio->size(); i++) {
+        auto& p = c.peaks[i / 512]; float v = (*c.audio)[i];
+        p.first = std::min(p.first, v); p.second = std::max(p.second, v);
+    }
+    c.version = d.version;
+    return c;
+}
+
+size_t clipLen(const TClip& c) { return cached(*c.doc).audio->size() / 2; }
+
+size_t projectEnd() {
+    size_t e = 0;
+    for (auto& t : tracks) for (auto& c : t.clips) e = std::max(e, c.start + clipLen(c));
+    return e;
+}
+
+std::shared_ptr<Doc> makeDoc(const std::string& name, const Timeline& song, int rate, int channels) {
+    auto d = std::make_shared<Doc>();
+    d->id = nextId++; d->name = name; d->song = song; d->rate = rate; d->channels = channels;
+    return d;
+}
+
+bool hasSel() { return selTrack >= 0 && selTrack < (int)tracks.size() && selClip >= 0 && selClip < (int)tracks[selTrack].clips.size(); }
+
+void addTrack() { tracks.push_back({"Track " + std::to_string(tracks.size() + 1)}); }
+
+void mtInit() {
+    stop(); tracks.clear(); mtUndo.clear(); mtRedo.clear(); projectPath.clear();
+    for (int i = 0; i < 4; i++) addTrack();
+    armed = selTrack = 0; selClip = -1; groupSel.clear(); head = loopA = loopB = 0; mtModified = false;
+}
+
+void mtSnapshot() { mtUndo.push_back(tracks); mtRedo.clear(); mtModified = true; }
+
+void mtHistory(std::vector<std::vector<Track>>& from, std::vector<std::vector<Track>>& to) {
+    if (from.empty()) return;
+    stop(); to.push_back(tracks); tracks = from.back(); from.pop_back();
+    selClip = -1; groupSel.clear(); mtModified = true;
+    selTrack = std::min(selTrack, (int)tracks.size() - 1); armed = std::min(armed, (int)tracks.size() - 1);
+}
+
+void splitClip() {
+    if (!hasSel()) return;
+    size_t at = cursorFrame();
+    TClip c = tracks[selTrack].clips[selClip];
+    if (at <= c.start || at >= c.start + clipLen(c)) { status = "Put the playhead inside the clip to split"; return; }
+    size_t total = length(c.doc->song);
+    size_t cut = std::min(total, (size_t)((double)(at - c.start) * c.doc->rate / SR));
+    stop(); mtSnapshot();
+    groupSel.clear(); tracks[selTrack].clips[selClip] = {makeDoc(c.doc->name, slice(c.doc->song, 0, cut), c.doc->rate, c.doc->channels), c.start};
+    tracks[selTrack].clips.push_back({makeDoc(c.doc->name, slice(c.doc->song, cut, total), c.doc->rate, c.doc->channels), at});
+}
+
+// ---- selection groups: rectangle select, ctrl-click, and group clipboard ----
+bool isGroupedDoc(Doc* d) { return std::find(groupSel.begin(), groupSel.end(), d) != groupSel.end(); }
+void toggleGroup(Doc* d) {
+    auto it = std::find(groupSel.begin(), groupSel.end(), d);
+    if (it != groupSel.end()) groupSel.erase(it); else groupSel.push_back(d);
+}
+bool hasSelection() { return !groupSel.empty() || hasSel(); }
+void mtSelectAll() {
+    groupSel.clear();
+    for (auto& t : tracks) for (auto& c : t.clips) groupSel.push_back(c.doc.get());
+    selClip = -1;
+}
+// Copies the selected clips, keeping their positions relative to each other
+void mtCopy() {
+    mtClip.clear();
+    if (!groupSel.empty()) {
+        int minT = INT_MAX; size_t minS = SIZE_MAX;
+        for (int t = 0; t < (int)tracks.size(); t++)
+            for (auto& c : tracks[t].clips)
+                if (isGroupedDoc(c.doc.get())) { minT = std::min(minT, t); minS = std::min(minS, c.start); }
+        for (int t = 0; t < (int)tracks.size(); t++)
+            for (auto& c : tracks[t].clips)
+                if (isGroupedDoc(c.doc.get())) {
+                    Doc& d = *c.doc;
+                    mtClip.push_back({t - minT, c.start - minS, makeDoc(d.name, d.song, d.rate, d.channels)});
+                }
+    } else if (hasSel()) {
+        Doc& d = *tracks[selTrack].clips[selClip].doc;
+        mtClip.push_back({0, 0, makeDoc(d.name, d.song, d.rate, d.channels)});
+    }
+}
+// Pastes the clipboard at `at`, on the selected track and the tracks below it
+void mtPasteAt(size_t at) {
+    if (mtClip.empty()) return;
+    stop(); mtSnapshot();
+    groupSel.clear();
+    for (auto& e : mtClip) {
+        int t = std::clamp(selTrack + e.trackOff, 0, (int)tracks.size() - 1);
+        Doc& d = *e.doc;
+        auto copy = makeDoc(d.name, d.song, d.rate, d.channels);
+        tracks[t].clips.push_back({copy, at + e.startOff});
+        groupSel.push_back(copy.get());
+    }
+    selClip = -1;
+}
+void mtDelete() {
+    if (groupSel.empty()) {
+        if (!hasSel()) return;
+        stop(); mtSnapshot();
+        tracks[selTrack].clips.erase(tracks[selTrack].clips.begin() + selClip); selClip = -1;
+        return;
+    }
+    stop(); mtSnapshot();
+    for (auto& t : tracks)
+        t.clips.erase(std::remove_if(t.clips.begin(), t.clips.end(),
+                                     [](const TClip& c) { return isGroupedDoc(c.doc.get()); }), t.clips.end());
+    groupSel.clear(); selClip = -1;
+}
+void mtCut() { if (hasSelection()) { mtCopy(); mtDelete(); } }
+void mtDuplicate() {
+    if (!hasSelection()) return;
+    size_t end = 0;
+    for (int t = 0; t < (int)tracks.size(); t++)
+        for (int i = 0; i < (int)tracks[t].clips.size(); i++) {
+            TClip& c = tracks[t].clips[i];
+            bool in = !groupSel.empty() ? isGroupedDoc(c.doc.get()) : (t == selTrack && i == selClip);
+            if (in) end = std::max(end, c.start + clipLen(c));
+        }
+    mtCopy();
+    mtPasteAt(end);
+}
+void deleteTrack() {
+    if (tracks.size() < 2 || recording) return;
+    stop(); mtSnapshot(); tracks.erase(tracks.begin() + selTrack);
+    selTrack = std::min(selTrack, (int)tracks.size() - 1); armed = std::min(armed, (int)tracks.size() - 1); selClip = -1;
+}
+
+// Open a clip in the editor. It is the same document, so changes appear in the timeline.
+void editClip(std::shared_ptr<Doc> doc) {
+    mtStop();
+    int i = 0;
+    while (i < (int)docs.size() && docs[i] != doc) i++;
+    if (i == (int)docs.size()) docs.push_back(doc);
+    current = i; selectTab = doc->id; mtMode = false;
+}
+
+bool importWav(const char* path) {
+    SDL_AudioSpec spec; Uint8* data; Uint32 bytes;
+    if (!SDL_LoadWAV(path, &spec, &data, &bytes)) { status = SDL_GetError(); return false; }
+    Buffer buf = convert(data, bytes, spec.format, spec.channels, spec.freq, spec.freq);
+    SDL_FreeWAV(data);
+    if (!buf) return false;
+    mtSnapshot();
+    tracks[selTrack].clips.push_back({makeDoc(std::filesystem::path(path).filename().string(),
+        {{buf, 0, buf->size() / 2}}, spec.freq, spec.channels == 1 ? 1 : 2), head});
+    selClip = (int)tracks[selTrack].clips.size() - 1;
+    return true;
+}
+
+bool unsavedProject() {
+    for (auto& t : tracks) for (auto& c : t.clips) if (c.doc->modified) return true;
+    return mtModified;
+}
+
+size_t snapped(double frames) {
+    frames = std::max(frames, 0.0);
+    if (snap) { double beat = 60.0 / bpm * SR / 4; frames = std::round(frames / beat) * beat; }  // 1/16 notes
+    return (size_t)frames;
+}
