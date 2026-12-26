@@ -18,7 +18,28 @@ Cache& cached(const Doc& d) {              // flat stereo at the session rate
     return c;
 }
 
-size_t clipLen(const TClip& c) { return cached(*c.doc).audio->size() / 2; }
+size_t clipLen(const TClip& c) {
+    size_t full = cached(*c.doc).audio->size() / 2;
+    if (c.trimIn >= full) return 0;
+    size_t avail = full - c.trimIn;
+    return c.trimLen ? std::min(c.trimLen, avail) : avail;
+}
+
+// The audio a clip plays, at the session rate: the whole document, or just its trimmed window.
+Buffer clipAudio(const TClip& c) {
+    Buffer all = cached(*c.doc).audio;
+    size_t n = clipLen(c);
+    if (c.trimIn == 0 && n == all->size() / 2) return all;
+    return std::make_shared<std::vector<float>>(all->begin() + c.trimIn * 2, all->begin() + (c.trimIn + n) * 2);
+}
+
+// Makes the trimmed window a document of its own, so editing, splitting and saving see just what plays.
+void bakeClip(TClip& c) {
+    if (c.trimIn == 0 && c.trimLen == 0) return;
+    Buffer a = clipAudio(c);
+    c.doc = makeDoc(c.doc->name, {{a, 0, a->size() / 2}}, SR, c.doc->channels);
+    c.trimIn = c.trimLen = 0;
+}
 
 size_t projectEnd() {
     size_t e = 0;
@@ -37,7 +58,7 @@ bool hasSel() { return selTrack >= 0 && selTrack < (int)tracks.size() && selClip
 void addTrack() { tracks.push_back({"Track " + std::to_string(tracks.size() + 1)}); }
 
 void mtInit() {
-    stop(); tracks.clear(); mtUndo.clear(); mtRedo.clear(); projectPath.clear();
+    stop(); tracks.clear(); mtUndo.clear(); mtRedo.clear(); projectPath.clear(); sessionSpecsSet = false;
     for (int i = 0; i < 4; i++) addTrack();
     armed = selTrack = 0; selClip = -1; groupSel.clear(); head = loopA = loopB = 0; mtModified = false;
 }
@@ -54,6 +75,7 @@ void mtHistory(std::vector<std::vector<Track>>& from, std::vector<std::vector<Tr
 void splitClip() {
     if (!hasSel()) return;
     size_t at = cursorFrame();
+    bakeClip(tracks[selTrack].clips[selClip]);
     TClip c = tracks[selTrack].clips[selClip];
     if (at <= c.start || at >= c.start + clipLen(c)) { status = "Put the playhead inside the clip to split"; return; }
     size_t total = length(c.doc->song);
@@ -76,6 +98,12 @@ void mtSelectAll() {
     selClip = -1;
 }
 // Copies the selected clips, keeping their positions relative to each other
+// A copy of a clip's visible audio, as a document of its own
+static std::shared_ptr<Doc> copyOf(const TClip& c) {
+    Buffer a = clipAudio(c);
+    return makeDoc(c.doc->name, {{a, 0, a->size() / 2}}, SR, c.doc->channels);
+}
+
 void mtCopy() {
     mtClip.clear();
     if (!groupSel.empty()) {
@@ -85,13 +113,9 @@ void mtCopy() {
                 if (isGroupedDoc(c.doc.get())) { minT = std::min(minT, t); minS = std::min(minS, c.start); }
         for (int t = 0; t < (int)tracks.size(); t++)
             for (auto& c : tracks[t].clips)
-                if (isGroupedDoc(c.doc.get())) {
-                    Doc& d = *c.doc;
-                    mtClip.push_back({t - minT, c.start - minS, makeDoc(d.name, d.song, d.rate, d.channels)});
-                }
+                if (isGroupedDoc(c.doc.get())) mtClip.push_back({t - minT, c.start - minS, copyOf(c)});
     } else if (hasSel()) {
-        Doc& d = *tracks[selTrack].clips[selClip].doc;
-        mtClip.push_back({0, 0, makeDoc(d.name, d.song, d.rate, d.channels)});
+        mtClip.push_back({0, 0, copyOf(tracks[selTrack].clips[selClip])});
     }
 }
 // Pastes the clipboard at `at`, on the selected track and the tracks below it
@@ -188,7 +212,8 @@ void insertSelectionToTrack() {
     if (tracks.empty()) addTrack();
     if (selTrack < 0 || selTrack >= (int)tracks.size()) selTrack = 0;
     mtSnapshot();
-    tracks[selTrack].clips.push_back({makeDoc(d.name + " clip", {{clip, 0, clip->size() / 2}}, SR, d.channels), head});
+    size_t pos = sel ? head : head + d.frontTrim * SR / d.rate;     // a whole file keeps its original timing
+    tracks[selTrack].clips.push_back({makeDoc(d.name + " clip", {{clip, 0, clip->size() / 2}}, SR, d.channels), pos});
     selClip = (int)tracks[selTrack].clips.size() - 1;
     status = (sel ? "Selection" : "File") + std::string(" inserted in ") + tracks[selTrack].name + " at the playhead";
 }

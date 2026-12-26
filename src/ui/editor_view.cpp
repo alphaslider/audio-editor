@@ -215,7 +215,7 @@ void waveform() {
                              recording ? RED : laneMuted ? IM_COL32(44, 92, 70, 255) : GREEN);
         }
         if (laneMuted) d->AddRectFilled(ImVec2(p.x, p.y + laneH * ln), ImVec2(q.x, p.y + laneH * (ln + 1)), IM_COL32(0, 0, 0, 120));
-        if (lanes == 2) d->AddText(ImVec2(p.x + 5, p.y + laneH * ln + 4), LABEL, ln ? "R" : "L");
+        if (lanes == 2) d->AddText(ImVec2(p.x + 5, p.y + laneH * ln + 4), IM_COL32(190, 255, 215, 255), ln ? "R" : "L");
     }
     if (lanes == 2) d->AddRectFilled(ImVec2(p.x, p.y + laneH - 1), ImVec2(q.x, p.y + laneH + 1), METAL);
     bevel(d, p, q, true);

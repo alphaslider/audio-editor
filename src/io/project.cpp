@@ -12,12 +12,10 @@ bool saveProject(const char* path) {
         o << "trackcolour " << t.colour << "\n";
         o << "trackheight " << t.height << "\n";
         for (auto& c : t.clips) {
-            std::vector<float> flat;
-            for (auto& k : c.doc->song)
-                flat.insert(flat.end(), k.src->begin() + k.start * 2, k.src->begin() + (k.start + k.len) * 2);
-            if (flat.empty()) continue;
+            Buffer audio = clipAudio(c);             // the visible part; the saved file keeps only that
+            if (audio->empty()) continue;
             std::string file = "clips/" + std::to_string(++n) + ".wav";
-            files.push_back({file, wavBytes(flat.data(), flat.size() / 2, c.doc->channels, c.doc->rate, true)});
+            files.push_back({file, wavBytes(audio->data(), audio->size() / 2, c.doc->channels, SR, true)});
             o << "clip " << c.start << " " << file << " " << c.doc->name << "\n";
         }
     }

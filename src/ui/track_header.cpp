@@ -45,6 +45,7 @@ void trackHeader(int t, ImVec2 a, ImVec2 b) {
     ImGui::SetCursorScreenPos(ImVec2(a.x + 14, a.y + 8));
     ImGui::TextUnformatted(tr.name.c_str());
     if (ImGui::IsItemClicked()) { selTrack = t; selClip = -1; groupSel.clear(); }
+    if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(0)) requestRename(t);
 
     ImGui::SetCursorScreenPos(ImVec2(a.x + 14, a.y + 38));
     if (toggle("M", tr.mute, IM_COL32(190, 130, 20, 255), "Mute")) { tr.mute = !tr.mute; mtModified = true; }

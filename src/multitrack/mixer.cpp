@@ -9,7 +9,8 @@ void buildVoices(std::vector<Voice>& out) {
         if (t.mute || (anySolo && !t.solo)) continue;
         float g = std::pow(10.0f, t.db / 20.0f);
         for (auto& c : t.clips)
-            out.push_back({cached(*c.doc).audio, c.start, g * std::min(1.0f, 1 - t.pan), g * std::min(1.0f, 1 + t.pan), ti});
+            out.push_back({cached(*c.doc).audio, c.start, g * std::min(1.0f, 1 - t.pan), g * std::min(1.0f, 1 + t.pan), ti,
+                           c.trimIn, clipLen(c)});
     }
 }
 
@@ -42,11 +43,12 @@ void mtStop() { if (playing && mtPlaying) head = cursorFrame(); stop(); }
 
 void mixInto(float* out, const std::vector<Voice>& vs, size_t at, size_t n) {
     for (auto& v : vs) {
-        size_t end = v.start + v.audio->size() / 2;
+        size_t end = v.start + v.len;
         size_t lo = std::max(at, v.start), hi = std::min(at + n, end);
         float pl = 0, pr = 0;
         for (size_t i = lo; i < hi; i++) {
-            float l = (*v.audio)[(i - v.start) * 2] * v.l, r = (*v.audio)[(i - v.start) * 2 + 1] * v.r;
+            size_t k = (i - v.start + v.skip) * 2;
+            float l = (*v.audio)[k] * v.l, r = (*v.audio)[k + 1] * v.r;
             out[(i - at) * 2] += l; out[(i - at) * 2 + 1] += r;
             pl = std::max(pl, std::fabs(l)); pr = std::max(pr, std::fabs(r));
         }

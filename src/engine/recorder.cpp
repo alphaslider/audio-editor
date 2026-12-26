@@ -43,7 +43,8 @@ void record() {
     stop();
     SDL_AudioSpec want{}, got{};
     want.freq = mtMode ? SR : recFormat.rate; want.format = AUDIO_F32SYS; want.channels = recFormat.channels; want.samples = 1024;
-    mic = SDL_OpenAudioDevice(nullptr, 1, &want, &got, 0);          // SDL converts to the wanted format
+    mic = SDL_OpenAudioDevice(inDevName.empty() ? nullptr : inDevName.c_str(), 1, &want, &got, 0);   // SDL converts to the wanted format
+    if (!mic && !inDevName.empty()) mic = SDL_OpenAudioDevice(nullptr, 1, &want, &got, 0);          // fall back to the default input
     if (!mic) {                                    // fallback: take whatever the device offers, as stereo
         want.channels = 2;
         mic = SDL_OpenAudioDevice(nullptr, 1, &want, &got, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_CHANNELS_CHANGE);

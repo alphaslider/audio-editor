@@ -2,6 +2,8 @@
 #include "app.h"
 
 bool recDialogOpen = false;
+bool sessionSpecsSet = false;          // multitrack: the session specs were chosen (first record or Options)
+static bool dialogStarts = true;       // false when the dialog only edits the session specs
 
 static const int RATES[] = {8000, 11025, 16000, 22050, 32000, 44100, 48000, 88200, 96000, 192000};
 static const char* RATE_NAMES[] = {"8000 Hz", "11025 Hz", "16000 Hz", "22050 Hz", "32000 Hz",
@@ -14,15 +16,28 @@ template <size_t N> static int indexOf(const int (&values)[N], int v) {
     return 0;
 }
 
+// The record button and R: in multitrack, only the first take asks for the session specs
+void startRecording() {
+    if (recording || (mtMode && sessionSpecsSet)) { record(); return; }
+    dialogStarts = true;
+    recDialogOpen = true;
+}
+
+void openSessionSpecs() {
+    dialogStarts = false;
+    recDialogOpen = true;
+}
+
 void recordDialog() {
     static RecFormat staged;
     if (recDialogOpen) {                     // copy the last choice in each time the dialog opens
         recDialogOpen = false;
         staged = recFormat;
-        ImGui::OpenPopup("New Recording");
+        ImGui::OpenPopup(dialogStarts ? "New Recording" : "Session Specs");
     }
     ImGui::SetNextWindowSize(ImVec2(380, 0), ImGuiCond_Appearing);
-    if (!ImGui::BeginPopupModal("New Recording", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+    const char* title = dialogStarts ? "New Recording" : "Session Specs";
+    if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
 
     ImGui::TextUnformatted("Channels");
     ImGui::SameLine(130);
@@ -48,9 +63,10 @@ void recordDialog() {
     ImGui::TextDisabled(mtMode ? "Multitrack runs at 48 kHz for every take and import." : "The editor records and plays at the rate you choose.");
     ImGui::TextDisabled("Low bit depths add the grit of that resolution; 32-bit float is full quality.");
     ImGui::Separator();
-    if (ImGui::Button("Start recording", ImVec2(150, 0))) {
+    if (ImGui::Button(dialogStarts ? "Start recording" : "OK", ImVec2(150, 0))) {
         recFormat = staged;
-        record();
+        if (mtMode) sessionSpecsSet = true;
+        if (dialogStarts) record();
         ImGui::CloseCurrentPopup();
     }
     ImGui::SameLine();

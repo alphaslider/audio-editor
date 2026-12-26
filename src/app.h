@@ -16,9 +16,9 @@
 #include "types.h"
 
 // ---- constants and colours ----
-inline const ImU32 METAL = IM_COL32(58, 60, 64, 255), HI = IM_COL32(128, 131, 138, 255),
-                   LO = IM_COL32(12, 12, 14, 255), LABEL = IM_COL32(196, 198, 204, 255),
-                   AMBER = IM_COL32(255, 170, 40, 255), RED = IM_COL32(255, 60, 50, 255),
+inline const ImU32 METAL = IM_COL32(192, 192, 192, 255), HI = IM_COL32(255, 255, 255, 255),
+                   LO = IM_COL32(128, 128, 128, 255), LABEL = IM_COL32(0, 0, 0, 255),
+                   AMBER = IM_COL32(0, 0, 128, 255), RED = IM_COL32(200, 0, 0, 255),
                    LCD = IM_COL32(10, 16, 14, 255), GREEN = IM_COL32(110, 240, 170, 255);
 inline const int SR = 48000;
 inline const float HEADER_W = 196;
@@ -185,9 +185,25 @@ void mtCut();
 // Recording format and conversions (engine/format.cpp) and the New Recording dialog (ui/record_dialog.cpp)
 struct RecFormat { int channels = 2; int rate = 48000; int bits = 32; };
 extern RecFormat recFormat;
-extern bool recDialogOpen;
+extern bool recDialogOpen, sessionSpecsSet;
+void startRecording();
+void openSessionSpecs();
 void quantize(std::vector<float>& s, int bits);
 std::shared_ptr<std::vector<float>> toSessionRate(std::vector<float>& in, int from);
 void recordDialog();
 void retargetLoop(size_t a, size_t b);
 void insertSelectionToTrack();
+// Track names (ui/track_name.cpp)
+extern bool askTrackName;
+void requestNewTrack();
+void requestRename(int t);
+void trackNameDialog();
+// Preferences (core/prefs.cpp, ui/preferences.cpp)
+extern std::string outDevName, inDevName;
+extern bool prefsOpen;
+void loadPrefs();
+void savePrefs();
+void preferencesDialog();
+// Non-destructive trim (multitrack/arrangement.cpp)
+Buffer clipAudio(const TClip& c);
+void bakeClip(TClip& c);

@@ -52,7 +52,11 @@ bool ensureDevice(int rate) {
     SDL_AudioSpec want{};
     want.freq = rate; want.format = AUDIO_F32SYS; want.channels = 2;
     want.samples = DEVICE_FRAMES; want.callback = audioCallback;
-    dev = SDL_OpenAudioDevice(nullptr, 0, &want, nullptr, 0);
+    dev = SDL_OpenAudioDevice(outDevName.empty() ? nullptr : outDevName.c_str(), 0, &want, nullptr, 0);
+    if (!dev && !outDevName.empty()) {             // the chosen device is gone: fall back to the default
+        dev = SDL_OpenAudioDevice(nullptr, 0, &want, nullptr, 0);
+        status = "Output device not found, using the system default";
+    }
     devRate = dev ? rate : 0;
     if (!dev) { status = SDL_GetError(); return false; }
     SDL_PauseAudioDevice(dev, 0);

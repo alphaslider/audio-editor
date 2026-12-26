@@ -46,7 +46,7 @@ void mtMenus() {
         if (ImGui::MenuItem("Undo", "Ctrl+Z", false, !mtUndo.empty())) mtHistory(mtUndo, mtRedo);
         if (ImGui::MenuItem("Redo", "Ctrl+Y", false, !mtRedo.empty())) mtHistory(mtRedo, mtUndo);
         ImGui::Separator();
-        if (ImGui::MenuItem("Edit Clip", "Enter", false, hasSel())) editClip(tracks[selTrack].clips[selClip].doc);
+        if (ImGui::MenuItem("Edit Clip", "Enter", false, hasSel())) { bakeClip(tracks[selTrack].clips[selClip]); editClip(tracks[selTrack].clips[selClip].doc); }
         if (ImGui::MenuItem("Split at Playhead", "S", false, hasSel())) splitClip();
         if (ImGui::MenuItem("Cut Clips", "Ctrl+X", false, hasSelection())) mtCut();
         if (ImGui::MenuItem("Copy Clips", "Ctrl+C", false, hasSelection())) mtCopy();
@@ -58,8 +58,13 @@ void mtMenus() {
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Track", !recording)) {
-        if (ImGui::MenuItem("Add Track", "Ctrl+T")) { mtSnapshot(); addTrack(); }
+        if (ImGui::MenuItem("Add Track", "Ctrl+T")) requestNewTrack();
         if (ImGui::MenuItem("Delete Selected Track", nullptr, false, tracks.size() > 1)) deleteTrack();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Options", !recording)) {
+        if (ImGui::MenuItem("Session Specs...", nullptr, false, !recording)) openSessionSpecs();
+        if (ImGui::MenuItem("Preferences...")) prefsOpen = true;
         ImGui::EndMenu();
     }
 }

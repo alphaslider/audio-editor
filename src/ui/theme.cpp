@@ -2,7 +2,7 @@
 
 void bevel(ImDrawList* d, ImVec2 a, ImVec2 b, bool sunk) {
     ImU32 top = sunk ? LO : HI, bottom = sunk ? HI : LO;
-    for (int i = 0; i < 2; i++) {
+    for (int i = 0; i < 2; i++) {                 // classic two-step bevel
         d->AddRectFilled(ImVec2(a.x + i, a.y + i), ImVec2(b.x - i, a.y + i + 1), top);
         d->AddRectFilled(ImVec2(a.x + i, a.y + i), ImVec2(a.x + i + 1, b.y - i), top);
         d->AddRectFilled(ImVec2(a.x + i, b.y - i - 1), ImVec2(b.x - i, b.y - i), bottom);
@@ -10,20 +10,11 @@ void bevel(ImDrawList* d, ImVec2 a, ImVec2 b, bool sunk) {
     }
 }
 
-void screw(ImDrawList* d, ImVec2 c) {
-    d->AddCircleFilled(c, 6, LO);
-    d->AddCircleFilled(c, 4.8f, IM_COL32(112, 114, 120, 255));
-    d->AddCircle(c, 4.8f, HI);
-    d->AddLine(ImVec2(c.x - 3, c.y - 2), ImVec2(c.x + 3, c.y + 2), LO, 1.5f);
-}
+void screw(ImDrawList*, ImVec2) {}   // no decorative screws in the classic look
 
 void panel(ImDrawList* d, ImVec2 a, ImVec2 b) {
     d->AddRectFilled(a, b, METAL);
-    for (float y = a.y + 2; y < b.y - 2; y += 3)          // brushed metal grain
-        d->AddRectFilled(ImVec2(a.x + 2, y), ImVec2(b.x - 2, y + 1), IM_COL32(255, 255, 255, 9));
     bevel(d, a, b, false);
-    for (float x : {a.x + 13, b.x - 13})
-        for (float y : {a.y + 13, b.y - 13}) screw(d, ImVec2(x, y));
 }
 
 void style() {
@@ -31,11 +22,26 @@ void style() {
     s.WindowRounding = s.ChildRounding = s.FrameRounding = s.PopupRounding =
         s.ScrollbarRounding = s.GrabRounding = s.TabRounding = 0;
     ImVec4* c = s.Colors;
-    c[ImGuiCol_WindowBg] = ImVec4(0.11f, 0.11f, 0.12f, 1);
-    c[ImGuiCol_MenuBarBg] = c[ImGuiCol_Button] = ImVec4(0.23f, 0.24f, 0.26f, 1);
-    c[ImGuiCol_Tab] = ImVec4(0.17f, 0.18f, 0.20f, 1);
-    c[ImGuiCol_TabSelected] = c[ImGuiCol_TabHovered] = ImVec4(0.34f, 0.35f, 0.38f, 1);
-    c[ImGuiCol_HeaderHovered] = c[ImGuiCol_Header] = c[ImGuiCol_ButtonHovered] = ImVec4(0.45f, 0.32f, 0.10f, 1);
+    const ImVec4 face(0.75f, 0.75f, 0.75f, 1), white(1, 1, 1, 1), dark(0.5f, 0.5f, 0.5f, 1), black(0, 0, 0, 1),
+                 navy(0, 0, 0.5f, 1);
+    c[ImGuiCol_WindowBg] = c[ImGuiCol_ChildBg] = c[ImGuiCol_PopupBg] = c[ImGuiCol_MenuBarBg] = face;
+    c[ImGuiCol_Text] = black;
+    c[ImGuiCol_TextDisabled] = dark;
+    c[ImGuiCol_Border] = dark;
+    c[ImGuiCol_FrameBg] = white;
+    c[ImGuiCol_FrameBgHovered] = c[ImGuiCol_FrameBgActive] = ImVec4(0.92f, 0.92f, 0.92f, 1);
+    c[ImGuiCol_Button] = face;
+    c[ImGuiCol_ButtonHovered] = ImVec4(0.84f, 0.84f, 0.84f, 1);
+    c[ImGuiCol_ButtonActive] = dark;
+    c[ImGuiCol_Tab] = face;
+    c[ImGuiCol_TabSelected] = c[ImGuiCol_TabHovered] = white;
+    c[ImGuiCol_Header] = c[ImGuiCol_HeaderHovered] = c[ImGuiCol_HeaderActive] = navy;
+    c[ImGuiCol_TextSelectedBg] = navy;
+    c[ImGuiCol_ScrollbarBg] = ImVec4(0.88f, 0.88f, 0.88f, 1);
+    c[ImGuiCol_ScrollbarGrab] = face;
+    c[ImGuiCol_SliderGrab] = navy;
+    c[ImGuiCol_CheckMark] = black;
+    s.FrameBorderSize = 1; s.WindowBorderSize = 1; s.PopupBorderSize = 1;
 
     ImGuiIO& io = ImGui::GetIO();
     const char* ttf = "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf";

@@ -18,6 +18,11 @@ static int dragT = -1, dragC = -1;
 static double grab = 0;
 static bool moved = false;
 static size_t dragOrigStart = 0;
+// trimming by dragging a clip's end: which clip, which edge, and the window it started with
+static int trimT = -1, trimC = -1;
+static bool trimLeft = false, trimMoved = false;
+static size_t trimStart0 = 0, trimIn0 = 0, trimLen0 = 0, trimFull = 0;
+static const float EDGE_PX = 6;
 struct Origin { Doc* doc; size_t start; };
 static std::vector<Origin> dragOrigins;
 
@@ -119,11 +124,12 @@ void timelineView() {
                 d->AddRectFilled(ImVec2(xOf(f), la.y), ImVec2(xOf(f) + 1, lb.y), IM_COL32(38, 52, 46, 255));
 
         // min/max peaks, one per 256 frames, for audio starting at `start`
-        auto wave = [&](const std::vector<std::pair<float, float>>& peaks, size_t start, float x0, float x1, ImU32 colour) {
+        // `origin` is the timeline frame where the audio's first frame would sit (a trimmed clip starts before its window)
+        auto wave = [&](const std::vector<std::pair<float, float>>& peaks, long long origin, float x0, float x1, ImU32 colour) {
             float wmid = (a.y + b.y) / 2 + 6, amp = (h - 26) / 2;
             for (float x = std::max(x0, laneX); x < std::min(x1, lb.x); x += 1) {
-                size_t from = (size_t)frameAt(x), to = (size_t)frameAt(x + 1);
-                from = from > start ? (from - start) / 256 : 0; to = to > start ? (to - start) / 256 : 0;
+                long long f0 = (long long)frameAt(x) - origin, f1 = (long long)frameAt(x + 1) - origin;
+                size_t from = f0 > 0 ? (size_t)f0 / 256 : 0, to = f1 > 0 ? (size_t)f1 / 256 : 0;
                 float lo = 0, hi = 0;
                 for (size_t p = from; p <= to && p < peaks.size(); p++) { lo = std::min(lo, peaks[p].first); hi = std::max(hi, peaks[p].second); }
                 d->AddRectFilled(ImVec2(x, wmid - std::min(hi, 1.0f) * amp), ImVec2(x + 1, wmid - std::max(lo, -1.0f) * amp + 1), colour);
@@ -137,7 +143,7 @@ void timelineView() {
             bool sel = (t == selTrack && i == selClip) || isGroupedDoc(c.doc.get());
             d->AddRectFilledMultiColor(ImVec2(x0, a.y + 2), ImVec2(x1, b.y - 2),
                                        shade(col, 0.8f), shade(col, 0.8f), shade(col, 0.38f), shade(col, 0.38f));
-            wave(cached(*c.doc).peaks, c.start, x0, x1, shade(col, 1.45f));
+            wave(cached(*c.doc).peaks, (long long)c.start - (long long)c.trimIn, x0, x1, shade(col, 1.45f));
             d->AddText(ImVec2(std::max(x0, laneX) + 4, a.y + 5), LABEL, c.doc->name.c_str());
             if (sel) d->AddRect(ImVec2(x0, a.y + 1), ImVec2(x1, b.y - 1), IM_COL32(255, 236, 170, 255), 0, 0, 2.0f);
             else bevel(d, ImVec2(x0, a.y + 2), ImVec2(x1, b.y - 2), false);
@@ -145,7 +151,7 @@ void timelineView() {
         if (recording && t == armed) {
             float x0 = xOf(recAt), x1 = xOf(recAt + take.size() / 2);
             d->AddRectFilled(ImVec2(x0, a.y + 2), ImVec2(x1, b.y - 2), IM_COL32(80, 24, 22, 255));
-            wave(takePeaks, recAt, x0, x1, IM_COL32(255, 110, 95, 255));
+            wave(takePeaks, (long long)recAt, x0, x1, IM_COL32(255, 110, 95, 255));
         }
         d->PopClipRect();
         bevel(d, la, lb, true);
@@ -153,8 +159,28 @@ void timelineView() {
         // lane input: click a clip, drag to move it, click empty space to start a rectangle
         ImGui::SetCursorScreenPos(la);
         ImGui::InvisibleButton("lane", ImVec2(std::max(lb.x - la.x, 10.0f), h - 4));
+        // a clip's end, within a few pixels: which clip (-1 for none) and whether it is the left end
+        auto edgeAt = [&](float mx, bool& left) -> int {
+            for (int i = 0; i < (int)tr.clips.size(); i++) {
+                float x0 = xOf(tr.clips[i].start), x1 = xOf(tr.clips[i].start + clipLen(tr.clips[i]));
+                if (std::fabs(mx - x0) <= EDGE_PX) { left = true; return i; }
+                if (std::fabs(mx - x1) <= EDGE_PX) { left = false; return i; }
+            }
+            return -1;
+        };
+        bool nearLeft = false;
+        if (ImGui::IsItemHovered() && edgeAt(ImGui::GetIO().MousePos.x, nearLeft) >= 0) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
         if (ImGui::IsItemActivated() && !recording) {
             ImGuiIO& io = ImGui::GetIO();
+            bool left = false;
+            int edge = edgeAt(io.MousePos.x, left);
+            if (edge >= 0) {                        // drag the end: trims this clip without touching its audio
+                TClip& c = tr.clips[edge];
+                trimT = t; trimC = edge; trimLeft = left; trimMoved = false;
+                trimStart0 = c.start; trimIn0 = c.trimIn; trimLen0 = clipLen(c);
+                trimFull = cached(*c.doc).audio->size() / 2;
+                selTrack = t; selClip = edge; groupSel.assign(1, c.doc.get());
+            } else {
             double at = frameAt(io.MousePos.x);
             int hit = -1;
             for (int i = (int)tr.clips.size() - 1; i >= 0 && hit < 0; i--)
@@ -164,12 +190,13 @@ void timelineView() {
                 if (io.KeyCtrl) toggleGroup(dd);
                 else if (!isGroupedDoc(dd)) groupSel.assign(1, dd);
                 selTrack = t; selClip = hit;
-                if (ImGui::IsMouseDoubleClicked(0) && !io.KeyCtrl) editClip(tr.clips[hit].doc);
+                if (ImGui::IsMouseDoubleClicked(0) && !io.KeyCtrl) { bakeClip(tr.clips[hit]); editClip(tr.clips[hit].doc); }
                 else { dragT = t; dragC = hit; grab = at - tr.clips[hit].start; moved = false; }
             } else {
                 rectMaybe = true; rectDrag = false; rectA = io.MousePos;
                 pendingHead = snapped(at);
                 if (!io.KeyCtrl) { groupSel.clear(); selClip = -1; }
+            }
             }
         }
         // bottom edge: drag to change this track's height
@@ -188,13 +215,14 @@ void timelineView() {
         if (ImGui::IsMouseDown(0)) {
             if (!rectDrag && std::fabs(m.x - rectA.x) + std::fabs(m.y - rectA.y) > 4) rectDrag = true;
             if (rectDrag) {
-                ImVec2 p0(std::min(rectA.x, m.x), std::min(rectA.y, m.y)), p1(std::max(rectA.x, m.x), std::max(rectA.y, m.y));
+                ImVec2 p0(std::max(laneX, std::min(rectA.x, m.x)), std::min(rectA.y, m.y));
+                ImVec2 p1(std::max(laneX, std::max(rectA.x, m.x)), std::max(rectA.y, m.y));
                 d->AddRectFilled(p0, p1, IM_COL32(90, 150, 230, 50));
                 d->AddRect(p0, p1, IM_COL32(150, 196, 255, 255), 0, 0, 1.5f);
             }
         } else {
             if (rectDrag) {
-                double f0 = frameAt(std::min(rectA.x, m.x)), f1 = frameAt(std::max(rectA.x, m.x));
+                double f0 = frameAt(std::max(laneX, std::min(rectA.x, m.x))), f1 = frameAt(std::max(laneX, std::max(rectA.x, m.x)));
                 int t0 = trackAt(std::min(rectA.y, m.y) - top.y), t1 = trackAt(std::max(rectA.y, m.y) - top.y);
                 groupSel.clear();
                 for (int t = t0; t <= t1; t++)
@@ -237,6 +265,27 @@ void timelineView() {
                 } else tracks[dragT].clips[dragC] = c;
                 selTrack = dragT; selClip = dragC;
             }
+        }
+    }
+
+    // trimming: the dragged end follows the mouse; the window moves, the audio does not
+    if (trimT >= 0) {
+        if (!ImGui::IsMouseDown(0)) trimT = -1;
+        else {
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+            if (!trimMoved) { stop(); mtSnapshot(); trimMoved = true; }
+            TClip& c = tracks[trimT].clips[trimC];
+            long long f = (long long)snapped(frameAt(ImGui::GetIO().MousePos.x));
+            if (trimLeft) {
+                long long lo = -(long long)std::min(trimIn0, trimStart0), hi = (long long)trimLen0 - 1;
+                long long delta = std::clamp(f - (long long)trimStart0, lo, hi);
+                c.start = (size_t)((long long)trimStart0 + delta);
+                c.trimIn = (size_t)((long long)trimIn0 + delta);
+                c.trimLen = (size_t)((long long)trimLen0 - delta);
+            } else {
+                c.trimLen = (size_t)std::clamp(f - (long long)trimStart0, 1LL, (long long)(trimFull - trimIn0));
+            }
+            mtModified = true;
         }
     }
 

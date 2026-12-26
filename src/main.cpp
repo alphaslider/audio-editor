@@ -18,6 +18,7 @@ int main(int argc, char** argv) {
     ImGui_ImplSDLRenderer2_Init(ren);
 
     simOn = getenv("SIM") != nullptr;
+    loadPrefs();
     newDoc(); mtInit();
     for (int i = 1; i < argc; i++) load(argv[i]);
     if (getenv("MT")) { mtMode = true; importWav("st.wav"); selTrack = 1; head = SR; importWav("t.wav"); head = 0; selTrack = 0; }
@@ -79,6 +80,8 @@ int main(int argc, char** argv) {
         fileDialog();
         confirmDialogs();
         recordDialog();
+        trackNameDialog();
+        preferencesDialog();
         ImGui::End();
 
         ImGui::Render();
