@@ -38,6 +38,29 @@ int main() {
     }
     while (!D().undo.empty()) history(D().undo, D().redo);
 
+    // a muted channel is left alone by an effect
+    const Effect* gainFx = nullptr;
+    for (auto& e : effects()) if (std::string(e.name) == "Gain") gainFx = &e;
+    assert(gainFx);
+    D().selA = D().selB = 0;
+    size_t n0 = length(D().song);
+    std::vector<float> pre(n0 * 2);
+    size_t p = 0;
+    for (auto& c : D().song) for (size_t i = 0; i < c.len * 2; i++) pre[p++] = (*c.src)[c.start * 2 + i];
+    muteL = true;
+    float gv[MAX_PARAMS] = {6.0f};
+    applyEffect(*gainFx, gv);
+    muteL = false;
+    std::vector<float> post;
+    for (auto& c : D().song) for (size_t i = 0; i < c.len * 2; i++) post.push_back((*c.src)[c.start * 2 + i]);
+    bool leftSame = true, rightChanged = false;
+    for (size_t i = 0; i < n0; i++) {
+        if (std::fabs(post[i * 2] - pre[i * 2]) > 1e-6f) leftSame = false;
+        if (std::fabs(post[i * 2 + 1] - pre[i * 2 + 1]) > 1e-4f) rightChanged = true;
+    }
+    assert(leftSame && rightChanged);
+    history(D().undo, D().redo);
+
     // convolution: a unit impulse plus a half-level echo 50 frames later
     std::vector<float> ir(100 * 2, 0.0f);
     ir[0] = 1; ir[1] = 1; ir[100] = 0.5f; ir[101] = 0.5f;

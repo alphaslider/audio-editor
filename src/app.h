@@ -159,6 +159,21 @@ void applyEffect(const Effect& e, const float* values);
 void fxMenu();
 void fxPopup();
 
+// ---- editor volume knob, channel mutes and master meters (set by the audio thread) ----
+extern std::atomic<float> liveGain, masterL, masterR;
+extern bool simOn;
+extern ImVec2 simKnob, simWaveA, simWaveB;
+void simView(float sec, float at);
+float simScroll();
+extern std::atomic<size_t> liveA, liveB;
+extern std::atomic<bool> muteL, muteR;
+inline void raisePeak(std::atomic<float>& a, float v) {    // lock-free max, safe on the audio thread
+    float cur = a.load();
+    while (v > cur && !a.compare_exchange_weak(cur, v)) {}
+}
+void vuBar(ImDrawList* d, ImVec2 a, ImVec2 b, float& needle, float peak);
+bool knob(const char* id, const char* name, float* v, float lo, float hi, float reset, const char* fmt);
+
 // ---- multitrack selection, clipboard and meters ----
 ImU32 trackColour(int t);
 bool isGroupedDoc(Doc* d);
@@ -166,3 +181,13 @@ void toggleGroup(Doc* d);
 bool hasSelection();
 void mtSelectAll();
 void mtCut();
+
+// Recording format and conversions (engine/format.cpp) and the New Recording dialog (ui/record_dialog.cpp)
+struct RecFormat { int channels = 2; int rate = 48000; int bits = 32; };
+extern RecFormat recFormat;
+extern bool recDialogOpen;
+void quantize(std::vector<float>& s, int bits);
+std::shared_ptr<std::vector<float>> toSessionRate(std::vector<float>& in, int from);
+void recordDialog();
+void retargetLoop(size_t a, size_t b);
+void insertSelectionToTrack();

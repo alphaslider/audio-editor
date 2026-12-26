@@ -10,7 +10,7 @@ static bool toggle(const char* label, bool on, ImU32 colour, const char* tip) {
 }
 
 // Rotary knob: drag up or down to turn, double-click to reset.
-static bool knob(const char* id, const char* name, float* v, float lo, float hi, float reset, const char* fmt) {
+bool knob(const char* id, const char* name, float* v, float lo, float hi, float reset, const char* fmt) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     ImVec2 p = ImGui::GetCursorScreenPos(), c(p.x + 15, p.y + 15);
     ImGui::InvisibleButton(id, ImVec2(30, 30));

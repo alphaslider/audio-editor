@@ -21,6 +21,7 @@ void finishTake() {
     if (!blank(D())) newDoc();
     Doc& d = D();
     d.rate = micRate;
+    quantize(take, recFormat.bits);
     auto buf = std::make_shared<std::vector<float>>(std::move(take));
     take.clear();
     replace(0, 0, {{buf, 0, buf->size() / 2}}, micChannels > 1 ? 2 : 1);
@@ -41,14 +42,14 @@ void record() {
     if (recording) { stopAll(); return; }
     stop();
     SDL_AudioSpec want{}, got{};
-    want.freq = 48000; want.format = AUDIO_F32SYS; want.channels = 2; want.samples = 1024;
-    mic = SDL_OpenAudioDevice(nullptr, 1, &want, &got, SDL_AUDIO_ALLOW_CHANNELS_CHANGE);
-    if (mic && got.channels > 2) {                // let SDL mix down to stereo
-        SDL_CloseAudioDevice(mic);
-        mic = SDL_OpenAudioDevice(nullptr, 1, &want, &got, 0);
+    want.freq = mtMode ? SR : recFormat.rate; want.format = AUDIO_F32SYS; want.channels = recFormat.channels; want.samples = 1024;
+    mic = SDL_OpenAudioDevice(nullptr, 1, &want, &got, 0);          // SDL converts to the wanted format
+    if (!mic) {                                    // fallback: take whatever the device offers, as stereo
+        want.channels = 2;
+        mic = SDL_OpenAudioDevice(nullptr, 1, &want, &got, SDL_AUDIO_ALLOW_FREQUENCY_CHANGE | SDL_AUDIO_ALLOW_CHANNELS_CHANGE);
     }
     if (!mic) { status = std::string("No microphone: ") + SDL_GetError(); return; }
-    micChannels = got.channels; micRate = got.freq;
+    micChannels = got.channels == 1 ? 1 : 2; micRate = got.freq;
     take.clear(); takePeaks.clear(); recording = true; status = "Recording...";
     SDL_PauseAudioDevice(mic, 0);
     if (mtMode) { recAt = head; mtPlay(); }

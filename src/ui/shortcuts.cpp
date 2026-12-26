@@ -8,7 +8,7 @@ void keys() {
     if (recording) return;
     if (mtMode) { mtKeys(); return; }
     if (hit(ImGuiKey_L)) looping = !looping;
-    if (hit(ImGuiKey_R)) record();
+    if (hit(ImGuiKey_R)) { if (recording) record(); else recDialogOpen = true; }
     if (hit(ImGuiKey_Home)) rewindAll();
     if (hit(ImGuiKey_Delete)) deleteSel();
     if (!io.KeyCtrl) return;
@@ -29,7 +29,7 @@ void mtKeys() {
     ImGuiIO& io = ImGui::GetIO();
     auto hit = [](ImGuiKey k) { return ImGui::IsKeyPressed(k, false); };
     if (hit(ImGuiKey_L)) { looping = !looping; if (playing) { mtStop(); mtPlay(); } }
-    if (hit(ImGuiKey_R)) record();
+    if (hit(ImGuiKey_R)) { if (recording) record(); else recDialogOpen = true; }
     if (hit(ImGuiKey_Home)) rewindAll();
     if (hit(ImGuiKey_Delete)) mtDelete();
     if (hit(ImGuiKey_Enter) && hasSel()) editClip(tracks[selTrack].clips[selClip].doc);

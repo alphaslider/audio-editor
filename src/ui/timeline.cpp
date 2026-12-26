@@ -26,7 +26,7 @@ ImU32 trackColour(int t) {
 }
 
 // One VU bar: LED segments, green to amber to red, with a falling needle.
-static void vuBar(ImDrawList* d, ImVec2 a, ImVec2 b, float& needle, float peak) {
+void vuBar(ImDrawList* d, ImVec2 a, ImVec2 b, float& needle, float peak) {
     needle = std::max(peak, needle * 0.93f);
     float db = 20.0f * std::log10(std::max(needle, 1e-5f));
     float level = std::clamp((db + 48.0f) / 48.0f, 0.0f, 1.0f);

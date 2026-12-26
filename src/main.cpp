@@ -1,4 +1,5 @@
 #include "app.h"
+#include <string>
 #include "imgui_impl_sdl2.h"
 #include "imgui_impl_sdlrenderer2.h"
 
@@ -16,6 +17,7 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL2_InitForSDLRenderer(win, ren);
     ImGui_ImplSDLRenderer2_Init(ren);
 
+    simOn = getenv("SIM") != nullptr;
     newDoc(); mtInit();
     for (int i = 1; i < argc; i++) load(argv[i]);
     if (getenv("MT")) { mtMode = true; importWav("st.wav"); selTrack = 1; head = SR; importWav("t.wav"); head = 0; selTrack = 0; }
@@ -33,6 +35,34 @@ int main(int argc, char** argv) {
             if (e.type == SDL_QUIT) askQuit();
         }
         pollMic();
+        if (simOn && std::string(getenv("SIM")) == "drag") {   // drag past the right edge: the view should page
+            static int sf = 0;
+            ImGuiIO& io = ImGui::GetIO();
+            sf++;
+            fprintf(stderr, "drag %2d scroll=%.3f selB=%zu mouse=(%.0f,%.0f)\n", sf, simScroll(), D().selB, io.MousePos.x, io.MousePos.y);
+            float midY = (simWaveA.y + simWaveB.y) / 2;
+            if (sf == 2) { simView(0.5f, 0.0f); D().selA = D().selB = 0; }
+            if (sf == 4) io.AddMousePosEvent(simWaveA.x + 20, midY);
+            if (sf == 5) io.AddMouseButtonEvent(0, true);
+            if (sf >= 6 && sf <= 14) io.AddMousePosEvent(simWaveB.x + 60, midY);
+            if (sf == 15) io.AddMouseButtonEvent(0, false);
+            if (sf == 17) quit = true;
+        } else if (simOn) {                       // scripted knob test (env SIM): press, drag up, release
+            static int sf = 0;
+            ImGuiIO& io = ImGui::GetIO();
+            sf++;
+            float peak = 0;
+            for (auto& c : D().song) for (size_t i = c.start * 2; i < (c.start + c.len) * 2; i++) peak = std::max(peak, std::fabs((*c.src)[i]));
+            fprintf(stderr, "step %2d sel=%zu..%zu live=%.3f peak=%.3f knob=(%.0f,%.0f) down=%d\n",
+                    sf, D().selA, D().selB, liveGain.load(), peak, simKnob.x, simKnob.y, (int)io.MouseDown[0]);
+            if (sf == 2) { D().selA = 0; D().selB = length(D().song) / 2; }
+            if (sf == 4) io.AddMousePosEvent(simKnob.x, simKnob.y);
+            if (sf == 5) io.AddMouseButtonEvent(0, true);
+            if (sf == 7) io.AddMousePosEvent(simKnob.x, simKnob.y - 40);
+            if (sf == 9) io.AddMousePosEvent(simKnob.x, simKnob.y - 80);
+            if (sf == 11) io.AddMouseButtonEvent(0, false);
+            if (sf == 13) quit = true;
+        }
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
@@ -48,6 +78,7 @@ int main(int argc, char** argv) {
         if (!status.empty()) ImGui::GetForegroundDrawList()->AddText(ImVec2(300, 2), LABEL, status.c_str());
         fileDialog();
         confirmDialogs();
+        recordDialog();
         ImGui::End();
 
         ImGui::Render();

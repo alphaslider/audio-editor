@@ -40,11 +40,6 @@ void mtPlay() {
 
 void mtStop() { if (playing && mtPlaying) head = cursorFrame(); stop(); }
 
-// Raises an atomic to v if v is larger (used for the VU meters, written by the audio thread)
-static void raisePeak(std::atomic<float>& a, float v) {
-    float cur = a.load();
-    while (v > cur && !a.compare_exchange_weak(cur, v)) {}
-}
 void mixInto(float* out, const std::vector<Voice>& vs, size_t at, size_t n) {
     for (auto& v : vs) {
         size_t end = v.start + v.audio->size() / 2;
@@ -73,11 +68,14 @@ bool exportMix(const char* path) {
 void mtFinishTake() {
     recording = false; stop();
     if (take.empty()) { status = "Nothing was recorded. Check microphone access."; return; }
-    auto buf = std::make_shared<std::vector<float>>(std::move(take)); take.clear();
-    size_t lag = DEVICE_FRAMES + 1024, frames = buf->size() / 2;   // rough latency correction
+    quantize(take, recFormat.bits);
+    size_t lag = DEVICE_FRAMES + 1024, frames = take.size() / 2;   // rough latency correction
     size_t skip = recAt >= lag ? 0 : std::min(lag - recAt, frames);
+    Buffer buf = toSessionRate(take, micRate);                      // multitrack plays at the session rate
+    skip = skip * SR / micRate;
+    frames = buf->size() / 2;
     mtSnapshot();
-    tracks[armed].clips.push_back({makeDoc(tracks[armed].name + " take", {{buf, skip, frames - skip}}, micRate, micChannels > 1 ? 2 : 1),
+    tracks[armed].clips.push_back({makeDoc(tracks[armed].name + " take", {{buf, skip, frames - skip}}, SR, micChannels > 1 ? 2 : 1),
                                    recAt >= lag ? recAt - lag : 0});
     selTrack = armed; selClip = (int)tracks[armed].clips.size() - 1; head = recAt;
     status = "Take added to " + tracks[armed].name;

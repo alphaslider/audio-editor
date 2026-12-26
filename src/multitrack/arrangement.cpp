@@ -152,12 +152,12 @@ void editClip(std::shared_ptr<Doc> doc) {
 bool importWav(const char* path) {
     SDL_AudioSpec spec; Uint8* data; Uint32 bytes;
     if (!SDL_LoadWAV(path, &spec, &data, &bytes)) { status = SDL_GetError(); return false; }
-    Buffer buf = convert(data, bytes, spec.format, spec.channels, spec.freq, spec.freq);
+    Buffer buf = convert(data, bytes, spec.format, spec.channels, spec.freq, SR);   // any rate, 48 kHz session
     SDL_FreeWAV(data);
     if (!buf) return false;
     mtSnapshot();
     tracks[selTrack].clips.push_back({makeDoc(std::filesystem::path(path).filename().string(),
-        {{buf, 0, buf->size() / 2}}, spec.freq, spec.channels == 1 ? 1 : 2), head});
+        {{buf, 0, buf->size() / 2}}, SR, spec.channels == 1 ? 1 : 2), head});
     selClip = (int)tracks[selTrack].clips.size() - 1;
     return true;
 }
@@ -171,4 +171,24 @@ size_t snapped(double frames) {
     frames = std::max(frames, 0.0);
     if (snap) { double beat = 60.0 / bpm * SR / 4; frames = std::round(frames / beat) * beat; }  // 1/16 notes
     return (size_t)frames;
+}
+
+// Copies the editor selection (or the whole file) into the selected track at the multitrack playhead.
+// The audio is taken at the session rate, so it plays at the right speed in multitrack.
+void insertSelectionToTrack() {
+    Doc& d = D();
+    size_t total = length(d.song);
+    if (!total) return;
+    bool sel = d.selB > d.selA;
+    size_t a = sel ? d.selA : 0, b = sel ? d.selB : total;
+    Buffer all = cached(d).audio;                       // flat stereo, already at the session rate
+    size_t a2 = a * SR / d.rate, b2 = std::min(b * SR / d.rate, all->size() / 2);
+    if (b2 <= a2) return;
+    auto clip = std::make_shared<std::vector<float>>(all->begin() + a2 * 2, all->begin() + b2 * 2);
+    if (tracks.empty()) addTrack();
+    if (selTrack < 0 || selTrack >= (int)tracks.size()) selTrack = 0;
+    mtSnapshot();
+    tracks[selTrack].clips.push_back({makeDoc(d.name + " clip", {{clip, 0, clip->size() / 2}}, SR, d.channels), head});
+    selClip = (int)tracks[selTrack].clips.size() - 1;
+    status = (sel ? "Selection" : "File") + std::string(" inserted in ") + tracks[selTrack].name + " at the playhead";
 }

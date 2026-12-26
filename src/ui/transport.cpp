@@ -36,7 +36,7 @@ void transport() {
     if (transportButton("stop", STOP, "Stop", false, ImVec2(x + 42, y))) stopAll();
     if (transportButton("play", PLAY, "Play (Space)", playing, ImVec2(x + 84, y))) { if (!recording) { if (mtMode) mtPlay(); else play(); } }
     if (transportButton("loop", LOOP, "Loop (L)", looping, ImVec2(x + 126, y))) { looping = !looping; if (mtMode && playing && !recording) { mtStop(); mtPlay(); } }
-    if (transportButton("rec", REC, "Record (R)", recording, ImVec2(x + 168, y))) record();
+    if (transportButton("rec", REC, "Record (R)", recording, ImVec2(x + 168, y))) { if (recording) record(); else recDialogOpen = true; }
 
     int rate = mtMode ? 48000 : recording ? micRate : D().rate;
     timeDisplay(d, ImVec2(x + 222, y), (double)cursorFrame() / rate, recording);

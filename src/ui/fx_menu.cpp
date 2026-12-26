@@ -5,6 +5,28 @@
 static int chosen = -1;
 static float values[MAX_PARAMS];
 static bool openPopup = false;
+static char irPath[1024] = "";               // impulse response path typed into the popup
+static std::string irStatus;                 // result of the last load, shown in the popup
+
+// A convolution reverb reports "No impulse response loaded" until a file is in place
+static bool missingFile(const Effect& e) {
+    return e.loadFile && e.info && std::string(e.info()).rfind("No impulse", 0) == 0;
+}
+
+// Loads an impulse response into the effect and reports the result
+static bool loadImpulse(const Effect& e, const char* path) {
+    if (e.loadFile(path)) { irStatus = std::string("Loaded ") + path; status = irStatus; return true; }
+    irStatus = std::string("Could not read ") + path + " (it must be a WAV file)";
+    status = irStatus;
+    return false;
+}
+
+// Called by the file dialog. The Effect popup is reopened afterwards, so the two never nest.
+static bool browseImpulse(const char* path) {
+    bool ok = loadImpulse(effects()[chosen], path);
+    openPopup = true;
+    return ok;
+}
 
 // The target is the selection, or the whole file if nothing is selected
 static bool target(size_t& a, size_t& b) {
@@ -22,8 +44,16 @@ static std::shared_ptr<std::vector<float>> render(const Effect& e, const float* 
     auto audio = std::make_shared<std::vector<float>>();
     for (auto& c : slice(d.song, a, b))
         audio->insert(audio->end(), c.src->begin() + c.start * 2, c.src->begin() + (c.start + c.len) * 2);
+    std::vector<float> dry(*audio);                 // the original, before the effect
     audio->resize(audio->size() + tail * 2, 0.0f);
     e.process(*audio, d.rate, v);
+    // a muted channel is left alone by the effect (and gets no tail)
+    size_t n = dry.size() / 2;
+    for (size_t i = 0; i < audio->size() / 2; i++)
+        for (int ch = 0; ch < 2; ch++) {
+            if (!(ch == 0 ? muteL.load() : muteR.load())) continue;
+            (*audio)[i * 2 + ch] = i < n ? dry[i * 2 + ch] : 0.0f;
+        }
     return audio;
 }
 
@@ -43,6 +73,7 @@ void applyEffect(const Effect& e, const float* v) {
 // Plays the result without changing the document
 static void preview(const Effect& e, const float* v) {
     size_t a, b;
+    if (missingFile(e)) { status = "Load an impulse response first"; return; }
     if (!target(a, b)) { status = "Nothing to preview"; return; }
     Doc& d = D();
     size_t tail = tailFor(e, v);
@@ -80,13 +111,31 @@ void fxPopup() {
     for (size_t p = 0; p < e.params.size() && p < MAX_PARAMS; p++)
         ImGui::SliderFloat(e.params[p].name, &values[p], e.params[p].min, e.params[p].max, "%.2f");
     if (e.info) ImGui::TextDisabled("%s", e.info());
-    if (e.loadFile && ImGui::Button("Load impulse response...")) askFile(false, e.loadFile, "");
+    if (muteL && muteR) ImGui::TextDisabled("Both channels are muted: the effect will skip them");
+    else if (muteL || muteR) ImGui::TextDisabled("%s channel is muted: the effect will skip it", muteL ? "Left" : "Right");
+    if (e.loadFile) {
+        ImGui::Separator();
+        ImGui::TextUnformatted("Impulse response (WAV file)");
+        ImGui::SetNextItemWidth(360);
+        ImGui::InputText("##ir", irPath, sizeof irPath);
+        ImGui::SameLine();
+        if (ImGui::Button("Load")) loadImpulse(e, irPath);
+        ImGui::SameLine();
+        if (ImGui::Button("Browse...")) {        // closes this popup; the file dialog reopens it
+            ImGui::CloseCurrentPopup();
+            askFile(false, browseImpulse, "");
+        }
+        if (!irStatus.empty()) ImGui::TextDisabled("%s", irStatus.c_str());
+    }
     ImGui::Separator();
     if (ImGui::Button("Preview")) preview(e, values);
     ImGui::SameLine();
     if (ImGui::Button("Stop")) stop();
     ImGui::SameLine();
-    if (ImGui::Button("Apply")) { stop(); applyEffect(e, values); ImGui::CloseCurrentPopup(); }
+    if (ImGui::Button("Apply")) {
+        if (missingFile(e)) status = "Load an impulse response first";
+        else { stop(); applyEffect(e, values); ImGui::CloseCurrentPopup(); }
+    }
     ImGui::SameLine();
     if (ImGui::Button("Cancel")) { stop(); ImGui::CloseCurrentPopup(); }
     ImGui::EndPopup();
