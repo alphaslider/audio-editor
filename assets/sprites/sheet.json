@@ -1,0 +1,20 @@
+{
+  "cell_1x": [
+    36,
+    30
+  ],
+  "columns": [
+    "rewind",
+    "stop",
+    "play",
+    "loop",
+    "record",
+    "metronome"
+  ],
+  "rows": [
+    "normal",
+    "hover",
+    "pressed",
+    "on"
+  ]
+}

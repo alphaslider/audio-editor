@@ -6,6 +6,7 @@ void pollMic() {
     Uint32 got;
     while ((got = SDL_DequeueAudio(mic, in, sizeof in)) > 0)
         for (size_t i = 0; i + micChannels <= got / 4; i += micChannels) {
+            if (micSkip) { micSkip--; continue; }                 // still counting in
             float l = in[i], r = in[i + (micChannels > 1 ? 1 : 0)];
             if (take.size() / 2 % 256 == 0) takePeaks.push_back({0.f, 0.f});   // live drawing data
             takePeaks.back().first = std::min({takePeaks.back().first, l, r});
@@ -53,5 +54,18 @@ void record() {
     micChannels = got.channels == 1 ? 1 : 2; micRate = got.freq;
     take.clear(); takePeaks.clear(); recording = true; status = "Recording...";
     SDL_PauseAudioDevice(mic, 0);
-    if (mtMode) { recAt = head; mtPlay(); }
+    micSkip = 0;
+    if (mtMode) {
+        recAt = head;
+        if (metroMode && ensureDevice(SR)) {         // one bar of clicks first; the song and the take wait
+            SDL_LockAudioDevice(dev);                // so the song can't start before the count is set
+            mtPlay();
+            size_t n = startCountIn();
+            countLeft = n;
+            micSkip = (size_t)((double)n * micRate / SR);
+            SDL_ClearQueuedAudio(mic);
+            SDL_UnlockAudioDevice(dev);
+            status = "Count-in...";
+        } else mtPlay();
+    }
 }

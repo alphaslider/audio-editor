@@ -40,6 +40,7 @@ extern std::string status;
 extern SDL_AudioDeviceID dev, mic;
 extern int devRate;
 extern std::atomic<bool> playing, looping;
+extern std::atomic<bool> previewLoop;          // an effect preview repeats until stopped
 extern std::atomic<size_t> playPos;
 extern Timeline playing_song;
 extern size_t playStart, playEnd;
@@ -106,6 +107,9 @@ void stopAll();
 void record();
 Cache& cached(const Doc& d);
 size_t clipLen(const TClip& c);
+size_t winLen(const TClip& c);                   // the source window's length, before any stretch
+Buffer stretchedAudio(const TClip& c);           // the window rendered across stretchLen frames (cached)
+extern bool timeStretch;                        // the toolbar toggle: on = dragging a right end stretches, off = truncates
 size_t projectEnd();
 std::shared_ptr<Doc> makeDoc(const std::string& name, const Timeline& song, int rate, int channels);
 bool hasSel();
@@ -207,3 +211,41 @@ void preferencesDialog();
 // Non-destructive trim (multitrack/arrangement.cpp)
 Buffer clipAudio(const TClip& c);
 void bakeClip(TClip& c);
+
+// Multitrack EQ window and .ctfx presets (shared by the track EQ and the wave-editor FX popup)
+extern int eqTrack;                              // track shown in the EQ window, -1 for none
+void eqOpen(int t);
+void eqWindow();
+std::string presetDir();
+bool savePreset(const std::string& path, const std::string& effect, const float* v, int n);
+bool loadPreset(const std::string& path, const std::string& effect, float* v, int n, std::string& err);
+
+// The draggable EQ curve, used by the track EQ window and the wave-editor EQ
+extern const float EQ_HZ[5][2], EQ_QMAX[5];
+bool eqCurve(const char* id, float* v, int rate, bool lit, bool* started);
+
+extern SDL_Renderer* uiRenderer;                 // for loading the button pictures
+
+// MP3 / WAV reading
+Buffer readAudio(const char* path, int outRate, int& channels, int& rate);   // outRate 0 keeps the file's rate
+// Metronome
+extern int metroMode;                            // 0 off, 1 on (with count-in), 2 count-in only
+extern float metroVol;
+extern std::atomic<size_t> countLeft;
+extern size_t micSkip;                           // mic frames to drop while the count-in plays
+size_t countInBlock(float* out, size_t want);
+void songClicks(float* out, size_t n, size_t at);
+void updateClick();
+size_t startCountIn();
+// Autosave
+extern bool autosaveOn;
+extern int autosaveMins;
+bool writeProject(const std::string& path);
+std::string recoveredProject();
+void autosaveStart();
+void autosaveNow();
+void autosaveTick();
+// Editor wave colour
+extern unsigned waveColour;
+// Tempo of a stretch of audio, shown and put in the BPM box
+void detectTempo(const float* stereo, size_t frames, int rate);

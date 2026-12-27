@@ -1,8 +1,6 @@
 #include "app.h"
 
-bool saveProject(const char* path) {
-    std::string p = path;
-    if (std::filesystem::path(p).extension() != ".zip") p += ".zip";
+bool writeProject(const std::string& p) {
     std::vector<ZipEntry> files;
     std::ostringstream o;
     o << "bpm " << bpm << "\n";
@@ -11,6 +9,9 @@ bool saveProject(const char* path) {
         o << "track " << t.db << " " << t.pan << " " << t.mute << " " << t.solo << " " << t.name << "\n";
         o << "trackcolour " << t.colour << "\n";
         o << "trackheight " << t.height << "\n";
+        o << "eq " << (t.eq.on ? 1 : 0);
+        for (float x : t.eq.v) o << " " << x;
+        o << "\n";
         for (auto& c : t.clips) {
             Buffer audio = clipAudio(c);             // the visible part; the saved file keeps only that
             if (audio->empty()) continue;
@@ -20,7 +21,13 @@ bool saveProject(const char* path) {
         }
     }
     files.push_back({"project.txt", o.str()});
-    if (!writeZip(p, files)) { status = "Project save failed"; return false; }
+    return writeZip(p, files);
+}
+
+bool saveProject(const char* path) {
+    std::string p = path;
+    if (std::filesystem::path(p).extension() != ".zip") p += ".zip";
+    if (!writeProject(p)) { status = "Project save failed"; return false; }
     for (auto& t : tracks) for (auto& c : t.clips) c.doc->modified = false;
     projectPath = p; mtModified = false; status = "Saved project " + p;
     return true;
@@ -37,6 +44,7 @@ bool loadProject(const char* path) {
         if (kind == "track") { Track t; in >> t.db >> t.pan >> t.mute >> t.solo; std::getline(in >> std::ws, t.name); next.push_back(t); }
         if (kind == "trackcolour" && !next.empty()) in >> next.back().colour;
         if (kind == "trackheight" && !next.empty()) in >> next.back().height;
+        if (kind == "eq" && !next.empty()) { int on = 0; in >> on; next.back().eq.on = on != 0; for (float& x : next.back().eq.v) in >> x; }
         if (kind == "clip" && !next.empty()) {
             size_t start; std::string file, name; in >> start >> file; std::getline(in >> std::ws, name);
             const std::string& wav = files[file];

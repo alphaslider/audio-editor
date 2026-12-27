@@ -27,6 +27,21 @@ void menus() {
         ImGui::EndMenu();
     }
     fxMenu();
+    if (ImGui::BeginMenu("Options", !recording)) {
+        if (ImGui::MenuItem("Preferences...")) prefsOpen = true;
+        if (ImGui::MenuItem("Autosave", nullptr, &autosaveOn)) savePrefs();
+        if (ImGui::BeginMenu("Wave Colour")) {
+            ImVec4 c = ImGui::ColorConvertU32ToFloat4(waveColour ? waveColour : GREEN);
+            ImGui::SetNextItemWidth(220);
+            if (ImGui::ColorPicker3("##wave", &c.x, ImGuiColorEditFlags_PickerHueWheel | ImGuiColorEditFlags_NoSidePreview |
+                                                    ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel))
+                waveColour = ImGui::ColorConvertFloat4ToU32(c);
+            if (ImGui::IsItemDeactivatedAfterEdit()) savePrefs();
+            if (ImGui::MenuItem("Default green")) { waveColour = 0; savePrefs(); }
+            ImGui::EndMenu();
+        }
+        ImGui::EndMenu();
+    }
     ImGui::EndMainMenuBar();
 }
 
@@ -37,7 +52,7 @@ void mtMenus() {
         if (ImGui::MenuItem("Save Project", "Ctrl+S")) mtSave(false);
         if (ImGui::MenuItem("Save Project As...", "Ctrl+Shift+S")) mtSave(true);
         ImGui::Separator();
-        if (ImGui::MenuItem("Import WAV to Track...", "Ctrl+I")) askFile(false, importWav, "");
+        if (ImGui::MenuItem("Import WAV or MP3 to Track...", "Ctrl+I")) askFile(false, importWav, "");
         if (ImGui::MenuItem("Export Mixdown...", "Ctrl+E", false, projectEnd() > 0)) askFile(true, exportMix, "mix.wav");
         if (ImGui::MenuItem("Quit", "Ctrl+Q")) askQuit();
         ImGui::EndMenu();
@@ -60,11 +75,18 @@ void mtMenus() {
     if (ImGui::BeginMenu("Track", !recording)) {
         if (ImGui::MenuItem("Add Track", "Ctrl+T")) requestNewTrack();
         if (ImGui::MenuItem("Delete Selected Track", nullptr, false, tracks.size() > 1)) deleteTrack();
+        ImGui::Separator();
+        if (ImGui::MenuItem("EQ for Selected Track...", nullptr, false, selTrack >= 0)) eqOpen(selTrack);
         ImGui::EndMenu();
     }
     if (ImGui::BeginMenu("Options", !recording)) {
         if (ImGui::MenuItem("Session Specs...", nullptr, false, !recording)) openSessionSpecs();
         if (ImGui::MenuItem("Preferences...")) prefsOpen = true;
+        if (ImGui::MenuItem("Autosave", nullptr, &autosaveOn)) savePrefs();
+        std::error_code ec;
+        if (ImGui::MenuItem("Recover Autosaved Project", nullptr, false,
+                            !mtModified && std::filesystem::exists(recoveredProject(), ec)))
+            if (loadProject(recoveredProject().c_str())) { projectPath.clear(); mtModified = true; }
         ImGui::EndMenu();
     }
 }

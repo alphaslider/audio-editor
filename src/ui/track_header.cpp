@@ -3,8 +3,9 @@
 
 static bool toggle(const char* label, bool on, ImU32 colour, const char* tip) {
     ImGui::PushStyleColor(ImGuiCol_Button, on ? colour : IM_COL32(34, 36, 40, 255));
+    ImGui::PushStyleColor(ImGuiCol_Text, on ? IM_COL32(255, 255, 255, 255) : IM_COL32(215, 220, 225, 255));   // light on the dark button
     bool hit = ImGui::Button(label, ImVec2(22, 22));
-    ImGui::PopStyleColor();
+    ImGui::PopStyleColor(2);
     ImGui::SetItemTooltip("%s", tip);
     return hit;
 }
@@ -65,13 +66,11 @@ void trackHeader(int t, ImVec2 a, ImVec2 b) {
     bevel(d, sw, ImVec2(sw.x + 22, sw.y + 22), false);
     if (ImGui::BeginPopup("palette")) {
         ImGui::TextUnformatted(("Colour for " + tr.name).c_str());
-        for (int i = 0; i < PALETTE_N; i++) {
-            ImGui::PushID(i);
-            if (i % 6) ImGui::SameLine();
-            if (ImGui::ColorButton("c", ImGui::ColorConvertU32ToFloat4(PALETTE[i]), ImGuiColorEditFlags_NoTooltip, ImVec2(22, 22))) {
-                tr.colour = PALETTE[i]; mtModified = true; ImGui::CloseCurrentPopup();
-            }
-            ImGui::PopID();
+        ImVec4 c = ImGui::ColorConvertU32ToFloat4(col);
+        ImGui::SetNextItemWidth(200);
+        if (ImGui::ColorPicker3("##wheel", &c.x, ImGuiColorEditFlags_PickerHueWheel | ImGuiColorEditFlags_NoSidePreview |
+                                                 ImGuiColorEditFlags_NoInputs | ImGuiColorEditFlags_NoLabel)) {
+            tr.colour = ImGui::ColorConvertFloat4ToU32(c); mtModified = true;
         }
         ImGui::EndPopup();
     }

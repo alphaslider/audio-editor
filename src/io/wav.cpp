@@ -1,16 +1,14 @@
 #include "app.h"
 
 bool load(const char* path) {
-    SDL_AudioSpec spec; Uint8* data; Uint32 bytes;
-    if (!SDL_LoadWAV(path, &spec, &data, &bytes)) { status = SDL_GetError(); return false; }
-    Buffer buf = convert(data, bytes, spec.format, spec.channels, spec.freq, spec.freq);
-    SDL_FreeWAV(data);
-    if (!buf) { status = SDL_GetError(); return false; }
+    int channels = 2, rate = 44100;
+    Buffer buf = readAudio(path, 0, channels, rate);
+    if (!buf) return false;
     stop();
     if (!blank(D())) newDoc();
     Doc& d = D();
     d.song = { {buf, 0, buf->size() / 2} };
-    d.rate = spec.freq; d.channels = spec.channels == 1 ? 1 : 2; d.version++;
+    d.rate = rate; d.channels = channels; d.version++;
     d.selA = d.selB = 0;
     d.name = std::filesystem::path(path).filename().string(); selectTab = d.id;
     status = std::string("Opened ") + path;

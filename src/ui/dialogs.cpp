@@ -44,7 +44,7 @@ void fileDialog() {
     for (auto& e : entries) {
         std::string file = e.filename().string(), ext = e.extension().string();
         bool isDir = fs::is_directory(e, ec);
-        if (file.empty() || file[0] == '.' || (!isDir && SDL_strcasecmp(ext.c_str(), ".wav") && ext != ".zip")) continue;
+        if (file.empty() || file[0] == '.' || (!isDir && SDL_strcasecmp(ext.c_str(), ".wav") && SDL_strcasecmp(ext.c_str(), ".mp3") && ext != ".zip")) continue;
         if (ImGui::Selectable((isDir ? "[" + file + "]" : file).c_str(), false, ImGuiSelectableFlags_DontClosePopups)) {
             if (isDir) folder = e; else snprintf(name, sizeof name, "%s", e.string().c_str());
         }

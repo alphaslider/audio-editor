@@ -101,8 +101,18 @@ void waveform() {
     ImGui::SameLine();
     if (!recording && ImGui::Button("To Track")) insertSelectionToTrack();
     ImGui::SameLine();
+    if (!recording && ImGui::Button("Find BPM") && length(D().song)) {
+        Doc& doc = D();
+        size_t a = doc.selA, b = doc.selB;
+        if (b <= a) { a = 0; b = length(doc.song); }
+        std::vector<float> flat;
+        for (auto& c : slice(doc.song, a, b))
+            flat.insert(flat.end(), c.src->begin() + c.start * 2, c.src->begin() + (c.start + c.len) * 2);
+        detectTempo(flat.data(), flat.size() / 2, doc.rate);
+    }
+    ImGui::SameLine();
     float vis = visibleSec > 0 ? std::min<float>(visibleSec, (float)totalSec) : (float)totalSec;
-    ImGui::SetNextItemWidth(240);
+    ImGui::SetNextItemWidth(150);
     if (ImGui::SliderFloat("Zoom", &vis, 0.02f, (float)totalSec, "%.2f s", ImGuiSliderFlags_Logarithmic)) visibleSec = vis;
     ImGui::SameLine();
     ImGui::TextDisabled("ctrl+wheel: zoom   shift+wheel: scroll   dbl-click: select all");
@@ -212,7 +222,7 @@ void waveform() {
             float k = hasSel && frame >= doc.selA && frame < doc.selB ? liveGain.load() : 1.0f;
             d->AddRectFilled(ImVec2(p.x + x, mid - std::min(hi[ln][x] * k, 1.0f) * amp),
                              ImVec2(p.x + x + 1, mid - std::max(lo[ln][x] * k, -1.0f) * amp + 1),
-                             recording ? RED : laneMuted ? IM_COL32(44, 92, 70, 255) : GREEN);
+                             recording ? RED : laneMuted ? shade(waveColour ? waveColour : GREEN, 0.4f) : waveColour ? waveColour : GREEN);
         }
         if (laneMuted) d->AddRectFilled(ImVec2(p.x, p.y + laneH * ln), ImVec2(q.x, p.y + laneH * (ln + 1)), IM_COL32(0, 0, 0, 120));
         if (lanes == 2) d->AddText(ImVec2(p.x + 5, p.y + laneH * ln + 4), IM_COL32(190, 255, 215, 255), ln ? "R" : "L");

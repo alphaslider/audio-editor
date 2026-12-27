@@ -1,5 +1,23 @@
 #include "app.h"
 
+// Button pictures: assets/transport.bmp next to the program. Columns are rewind, stop, play, loop, record,
+// metronome; rows are normal, hover, pressed, on. Edit that file to reskin. Without it the buttons are drawn.
+static SDL_Texture* buttonSheet() {
+    static SDL_Texture* tex = nullptr;
+    static bool tried = false;
+    if (tried || !uiRenderer) return tex;
+    tried = true;
+    char* base = SDL_GetBasePath();
+    std::string path = std::string(base ? base : "") + "assets/transport.bmp";
+    SDL_free(base);
+    if (SDL_Surface* s = SDL_LoadBMP(path.c_str())) {
+        tex = SDL_CreateTextureFromSurface(uiRenderer, s);
+        if (tex) SDL_SetTextureScaleMode(tex, SDL_ScaleModeLinear);
+        SDL_FreeSurface(s);
+    }
+    return tex;
+}
+
 bool transportButton(const char* id, Icon icon, const char* tip, bool lit, ImVec2 at) {
     ImDrawList* d = ImGui::GetWindowDrawList();
     ImGui::SetCursorScreenPos(at);
@@ -7,6 +25,12 @@ bool transportButton(const char* id, Icon icon, const char* tip, bool lit, ImVec
     bool clicked = ImGui::IsItemActivated(), down = ImGui::IsItemActive();
     ImGui::SetItemTooltip("%s", tip);
     ImVec2 a = at, b(at.x + 38, at.y + 32), c(at.x + 19, at.y + 18 + (down ? 1 : 0));
+    if (SDL_Texture* sheet = buttonSheet()) {
+        int col = icon == REWIND ? 0 : icon == STOP ? 1 : icon == PLAY ? 2 : icon == LOOP ? 3 : 4;
+        int row = down ? 2 : lit ? 3 : ImGui::IsItemHovered() ? 1 : 0;
+        d->AddImage((ImTextureID)(intptr_t)sheet, a, b, ImVec2(col / 6.0f, row / 4.0f), ImVec2((col + 1) / 6.0f, (row + 1) / 4.0f));
+        return clicked;
+    }
     d->AddRectFilledMultiColor(a, b, IM_COL32(100, 102, 108, 255), IM_COL32(100, 102, 108, 255),
                                IM_COL32(62, 64, 70, 255), IM_COL32(62, 64, 70, 255));
     bevel(d, a, b, down);

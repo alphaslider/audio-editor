@@ -18,27 +18,96 @@ Cache& cached(const Doc& d) {              // flat stereo at the session rate
     return c;
 }
 
-size_t clipLen(const TClip& c) {
+bool timeStretch = true;
+
+size_t winLen(const TClip& c) {
     size_t full = cached(*c.doc).audio->size() / 2;
     if (c.trimIn >= full) return 0;
     size_t avail = full - c.trimIn;
     return c.trimLen ? std::min(c.trimLen, avail) : avail;
 }
 
-// The audio a clip plays, at the session rate: the whole document, or just its trimmed window.
-Buffer clipAudio(const TClip& c) {
+// How long the clip plays on the timeline: its window, or the stretched length.
+size_t clipLen(const TClip& c) { return c.stretchLen ? c.stretchLen : winLen(c); }
+
+// Resampling: read the input at a steady rate, so pitch follows speed.
+static Buffer resampleTo(const std::vector<float>& in, size_t outN) {
+    auto out = std::make_shared<std::vector<float>>(outN * 2, 0.f);
+    size_t n = in.size() / 2;
+    if (!n || !outN) return out;
+    double r = (double)n / outN;
+    for (size_t i = 0; i < outN; i++) {
+        double p = i * r; size_t j = (size_t)p; float f = (float)(p - j);
+        size_t j1 = std::min(j + 1, n - 1);
+        for (int ch = 0; ch < 2; ch++) (*out)[i * 2 + ch] = in[j * 2 + ch] * (1 - f) + in[j1 * 2 + ch] * f;
+    }
+    return out;
+}
+
+// WSOLA time stretch: Hann-windowed chunks overlap-added at a fixed output hop. Each chunk is read
+// from wherever in the input it lines up best with the previous one, so pitch stays put.
+static Buffer wsolaTo(const std::vector<float>& in, size_t outN) {
+    const size_t S = 256, W = 2 * S, D = 128;                       // hop, window, search range (frames)
+    size_t n = in.size() / 2;
+    if (n < W + D || !outN) return resampleTo(in, outN);
+    std::vector<float> mono(n), hann(W);
+    for (size_t i = 0; i < n; i++) mono[i] = 0.5f * (in[2 * i] + in[2 * i + 1]);
+    for (size_t i = 0; i < W; i++) hann[i] = 0.5f - 0.5f * std::cos(2 * M_PI * i / W);
+    auto out = std::make_shared<std::vector<float>>(outN * 2, 0.f);
+    double r = (double)n / outN;
+    size_t nat = 0;                                                  // where the previous chunk's continuation starts
+    for (size_t o = 0; o < outN; o += S) {
+        long long target = (long long)(o * r), q = target;
+        if (o) {
+            double best = -1e300;
+            for (long long c = target - (long long)D; c <= target + (long long)D; c++) {
+                if (c < 0 || c + (long long)W > (long long)n) continue;
+                double dot = 0;
+                for (size_t i = 0; i < S; i++) dot += mono[nat + i] * mono[c + i];
+                if (dot > best) { best = dot; q = c; }
+            }
+        }
+        q = std::clamp(q, 0LL, (long long)(n - W));
+        nat = (size_t)q + S;
+        for (size_t i = 0; i < W && o + i < outN; i++) {
+            float w = hann[i];
+            (*out)[(o + i) * 2] += w * in[((size_t)q + i) * 2];
+            (*out)[(o + i) * 2 + 1] += w * in[((size_t)q + i) * 2 + 1];
+        }
+    }
+    return out;
+}
+
+// The window rendered across stretchLen frames. Results are cached, so drawing and mixing reuse them.
+Buffer stretchedAudio(const TClip& c) {
+    struct Entry { Buffer src, out; size_t trimIn, n, outN; bool keep; };
+    static std::vector<Entry> made;
     Buffer all = cached(*c.doc).audio;
-    size_t n = clipLen(c);
+    size_t n = winLen(c), outN = c.stretchLen;
+    for (auto& e : made)
+        if (e.src == all && e.trimIn == c.trimIn && e.n == n && e.outN == outN && e.keep == c.keepPitch) return e.out;
+    std::vector<float> win(all->begin() + c.trimIn * 2, all->begin() + (c.trimIn + n) * 2);
+    Buffer out = c.keepPitch ? wsolaTo(win, outN) : resampleTo(win, outN);
+    made.push_back({all, out, c.trimIn, n, outN, c.keepPitch});
+    if (made.size() > 64) made.erase(made.begin());
+    return out;
+}
+
+// The audio a clip plays, at the session rate: the whole document, its trimmed window, or the stretched window.
+Buffer clipAudio(const TClip& c) {
+    if (c.stretchLen) return stretchedAudio(c);
+    Buffer all = cached(*c.doc).audio;
+    size_t n = winLen(c);
     if (c.trimIn == 0 && n == all->size() / 2) return all;
     return std::make_shared<std::vector<float>>(all->begin() + c.trimIn * 2, all->begin() + (c.trimIn + n) * 2);
 }
 
-// Makes the trimmed window a document of its own, so editing, splitting and saving see just what plays.
+// Makes the clip's audio a document of its own, so editing, splitting and saving see just what plays.
 void bakeClip(TClip& c) {
-    if (c.trimIn == 0 && c.trimLen == 0) return;
+    if (!c.stretchLen && c.trimIn == 0 && c.trimLen == 0) return;
     Buffer a = clipAudio(c);
     c.doc = makeDoc(c.doc->name, {{a, 0, a->size() / 2}}, SR, c.doc->channels);
-    c.trimIn = c.trimLen = 0;
+    c.trimIn = c.trimLen = c.stretchLen = 0;
 }
 
 size_t projectEnd() {
@@ -174,14 +243,12 @@ void editClip(std::shared_ptr<Doc> doc) {
 }
 
 bool importWav(const char* path) {
-    SDL_AudioSpec spec; Uint8* data; Uint32 bytes;
-    if (!SDL_LoadWAV(path, &spec, &data, &bytes)) { status = SDL_GetError(); return false; }
-    Buffer buf = convert(data, bytes, spec.format, spec.channels, spec.freq, SR);   // any rate, 48 kHz session
-    SDL_FreeWAV(data);
+    int channels = 2, rate = SR;
+    Buffer buf = readAudio(path, SR, channels, rate);                // any rate, 48 kHz session
     if (!buf) return false;
     mtSnapshot();
     tracks[selTrack].clips.push_back({makeDoc(std::filesystem::path(path).filename().string(),
-        {{buf, 0, buf->size() / 2}}, SR, spec.channels == 1 ? 1 : 2), head});
+        {{buf, 0, buf->size() / 2}}, SR, channels), head});
     selClip = (int)tracks[selTrack].clips.size() - 1;
     return true;
 }
@@ -216,4 +283,8 @@ void insertSelectionToTrack() {
     tracks[selTrack].clips.push_back({makeDoc(d.name + " clip", {{clip, 0, clip->size() / 2}}, SR, d.channels), pos});
     selClip = (int)tracks[selTrack].clips.size() - 1;
     status = (sel ? "Selection" : "File") + std::string(" inserted in ") + tracks[selTrack].name + " at the playhead";
+    stop();
+    mtMode = true;
+    groupSel.assign(1, tracks[selTrack].clips[selClip].doc.get());
+    scrollSec = std::max(0.0f, (float)pos / SR - 1.0f);        // the new clip is on screen
 }

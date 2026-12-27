@@ -7,7 +7,7 @@
 #include <string>
 #include <vector>
 
-constexpr int MAX_PARAMS = 8;
+constexpr int MAX_PARAMS = 16;
 struct Param { const char* name; float min, max, def; };
 
 struct Effect {

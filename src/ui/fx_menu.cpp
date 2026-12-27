@@ -7,6 +7,7 @@ static float values[MAX_PARAMS];
 static bool openPopup = false;
 static char irPath[1024] = "";               // impulse response path typed into the popup
 static std::string irStatus;                 // result of the last load, shown in the popup
+static char presetPath[1024] = "";           // .ctfx preset path typed into the popup
 
 // A convolution reverb reports "No impulse response loaded" until a file is in place
 static bool missingFile(const Effect& e) {
@@ -70,25 +71,57 @@ void applyEffect(const Effect& e, const float* v) {
     status = std::string("Applied ") + e.name;
 }
 
-// Plays the result without changing the document
-static void preview(const Effect& e, const float* v) {
+// Live preview: loops the effected audio (up to 10 seconds of it) and re-renders while the settings change
+static bool live = false;
+static float heard[MAX_PARAMS];
+static Uint64 lastRender = 0;
+static double renderMs = 0;
+
+static std::shared_ptr<std::vector<float>> renderPreview(const Effect& e, const float* v) {
     size_t a, b;
-    if (missingFile(e)) { status = "Load an impulse response first"; return; }
-    if (!target(a, b)) { status = "Nothing to preview"; return; }
+    if (!target(a, b)) return nullptr;
     Doc& d = D();
-    size_t tail = tailFor(e, v);
-    auto audio = render(e, v, a, b, tail);
+    if (d.selB <= d.selA && d.selA < b) a = d.selA;                     // no selection: start at the cursor
+    b = std::min(b, a + (size_t)d.rate * 10);
+    Uint64 t0 = SDL_GetPerformanceCounter();
+    auto audio = render(e, v, a, b, std::min(tailFor(e, v), (size_t)d.rate * 3));
+    lastRender = SDL_GetPerformanceCounter();
+    renderMs = (lastRender - t0) * 1000.0 / SDL_GetPerformanceFrequency();
+    std::copy(v, v + MAX_PARAMS, heard);
+    return audio;
+}
+
+static void preview(const Effect& e, const float* v) {
+    if (missingFile(e)) { status = "Load an impulse response first"; return; }
     stop();
-    if (!ensureDevice(d.rate)) return;
+    auto audio = renderPreview(e, v);
+    if (!audio) { status = "Nothing to preview"; return; }
+    if (!ensureDevice(D().rate)) return;
     size_t len = audio->size() / 2;
     SDL_LockAudioDevice(dev);
     playing_song = {{audio, 0, len}};
     playStart = 0; playEnd = len; playPos = 0;
     mtPlaying = false; startOff = 0;
     fed = lastBlock = 0; stamp = SDL_GetPerformanceCounter();
-    playing = true;
+    previewLoop = true; playing = true; live = true;
     SDL_UnlockAudioDevice(dev);
     status = std::string("Previewing ") + e.name;
+}
+
+// While the preview runs, swap in a fresh render when a knob has moved. Playback carries on where it was.
+static void refreshPreview(const Effect& e, const float* v) {
+    if (!playing || !previewLoop) { live = false; return; }
+    if (std::equal(v, v + MAX_PARAMS, heard)) return;
+    double since = (SDL_GetPerformanceCounter() - lastRender) * 1000.0 / SDL_GetPerformanceFrequency();
+    if (since < std::max(50.0, renderMs * 2)) return;                   // slow effects update less often
+    auto audio = renderPreview(e, v);
+    if (!audio || audio->empty()) return;
+    size_t len = audio->size() / 2;
+    SDL_LockAudioDevice(dev);
+    playing_song = {{audio, 0, len}};
+    playEnd = len;
+    if (playPos >= len) playPos = 0;
+    SDL_UnlockAudioDevice(dev);
 }
 
 void fxMenu() {
@@ -96,6 +129,7 @@ void fxMenu() {
     for (int i = 0; i < (int)effects().size(); i++)
         if (ImGui::MenuItem(effects()[i].name)) {
             chosen = i; openPopup = true;
+            std::snprintf(presetPath, sizeof presetPath, "%s/%s.ctfx", presetDir().c_str(), effects()[i].name);
             for (size_t p = 0; p < effects()[i].params.size() && p < MAX_PARAMS; p++)
                 values[p] = effects()[i].params[p].def;
         }
@@ -108,9 +142,28 @@ void fxPopup() {
     const Effect& e = effects()[chosen];
     ImGui::TextUnformatted(e.name);
     ImGui::TextDisabled(D().selB > D().selA ? "Applies to the selection" : "Applies to the whole file");
+    if (std::string(e.name) == "Parametric EQ") {
+        eqCurve("fxcurve", values, D().rate, true, nullptr);
+        ImGui::TextDisabled("Drag dots or draw. Wheel = Q. Double-click = zero.");
+    }
     for (size_t p = 0; p < e.params.size() && p < MAX_PARAMS; p++)
         ImGui::SliderFloat(e.params[p].name, &values[p], e.params[p].min, e.params[p].max, "%.2f");
     if (e.info) ImGui::TextDisabled("%s", e.info());
+    ImGui::Separator();
+    ImGui::TextUnformatted("Preset (.ctfx)");
+    ImGui::SetNextItemWidth(360);
+    ImGui::InputText("##fxpreset", presetPath, sizeof presetPath);
+    ImGui::SameLine();
+    if (ImGui::Button("Save##fx")) {
+        std::string path = presetPath;
+        status = savePreset(path, e.name, values, (int)e.params.size()) ? "Saved preset " + path : "Could not save " + path;
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Load##fx")) {
+        std::string err;
+        if (loadPreset(presetPath, e.name, values, (int)e.params.size(), err)) status = "Loaded preset";
+        else status = err;
+    }
     if (muteL && muteR) ImGui::TextDisabled("Both channels are muted: the effect will skip them");
     else if (muteL || muteR) ImGui::TextDisabled("%s channel is muted: the effect will skip it", muteL ? "Left" : "Right");
     if (e.loadFile) {
@@ -128,6 +181,7 @@ void fxPopup() {
         if (!irStatus.empty()) ImGui::TextDisabled("%s", irStatus.c_str());
     }
     ImGui::Separator();
+    if (live) refreshPreview(e, values);
     if (ImGui::Button("Preview")) preview(e, values);
     ImGui::SameLine();
     if (ImGui::Button("Stop")) stop();

@@ -11,6 +11,7 @@ int main(int argc, char** argv) {
                                        1000, 500, SDL_WINDOW_RESIZABLE);
     SDL_Renderer* ren = win ? SDL_CreateRenderer(win, -1, getenv("SMOKE_TEST") ? SDL_RENDERER_SOFTWARE : 0) : nullptr;
     if (!ren) { fprintf(stderr, "%s\n", SDL_GetError()); return 1; }
+    uiRenderer = ren;
     ImGui::CreateContext();
     ImGui::GetIO().IniFilename = nullptr;
     style();
@@ -19,6 +20,7 @@ int main(int argc, char** argv) {
 
     simOn = getenv("SIM") != nullptr;
     loadPrefs();
+    if (!getenv("SMOKE_TEST")) autosaveStart();
     newDoc(); mtInit();
     for (int i = 1; i < argc; i++) load(argv[i]);
     if (getenv("MT")) { mtMode = true; importWav("st.wav"); selTrack = 1; head = SR; importWav("t.wav"); head = 0; selTrack = 0; }
@@ -67,6 +69,8 @@ int main(int argc, char** argv) {
         ImGui_ImplSDLRenderer2_NewFrame();
         ImGui_ImplSDL2_NewFrame();
         ImGui::NewFrame();
+        updateClick();
+        autosaveTick();
         menus();
         const ImGuiViewport* vp = ImGui::GetMainViewport();
         ImGui::SetNextWindowPos(vp->WorkPos);
@@ -82,6 +86,7 @@ int main(int argc, char** argv) {
         recordDialog();
         trackNameDialog();
         preferencesDialog();
+        eqWindow();
         ImGui::End();
 
         ImGui::Render();

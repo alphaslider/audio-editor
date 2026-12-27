@@ -41,3 +41,11 @@ std::string projectPath;
 std::map<int, Cache> cache;
 std::vector<std::pair<float, float>> takePeaks;
 ClipboardData clipboard;
+std::atomic<bool> previewLoop{false};
+SDL_Renderer* uiRenderer = nullptr;
+int metroMode = 0;
+float metroVol = 0.5f;
+size_t micSkip = 0;
+bool autosaveOn = true;
+int autosaveMins = 2;
+unsigned waveColour = 0;                       // 0 = the default green

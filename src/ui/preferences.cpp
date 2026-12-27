@@ -43,6 +43,18 @@ void preferencesDialog() {
     ImGui::Separator();
     if (ImGui::Checkbox("Ask for a name when adding a track", &askTrackName)) savePrefs();
 
+    ImGui::SetNextItemWidth(160);
+    ImGui::SliderFloat("Metronome volume", &metroVol, 0.0f, 1.0f, "%.2f");
+    if (ImGui::IsItemDeactivatedAfterEdit()) savePrefs();
+
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Autosave");
+    ImGui::Separator();
+    if (ImGui::Checkbox("Autosave unsaved work", &autosaveOn)) savePrefs();
+    ImGui::SetNextItemWidth(120);
+    if (ImGui::InputInt("Minutes between saves", &autosaveMins)) { autosaveMins = std::clamp(autosaveMins, 1, 30); savePrefs(); }
+    ImGui::TextDisabled("Copies go to ~/.config/cool-edit/autosave. Your own files are not touched.");
+
     ImGui::Spacing();
     ImGui::TextUnformatted("Audio devices");
     ImGui::Separator();

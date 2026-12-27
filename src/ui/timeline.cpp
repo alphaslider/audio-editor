@@ -21,7 +21,7 @@ static size_t dragOrigStart = 0;
 // trimming by dragging a clip's end: which clip, which edge, and the window it started with
 static int trimT = -1, trimC = -1;
 static bool trimLeft = false, trimMoved = false;
-static size_t trimStart0 = 0, trimIn0 = 0, trimLen0 = 0, trimFull = 0;
+static size_t trimStart0 = 0, trimIn0 = 0, trimLen0 = 0, trimVis0 = 0, trimFull = 0;
 static const float EDGE_PX = 6;
 struct Origin { Doc* doc; size_t start; };
 static std::vector<Origin> dragOrigins;
@@ -32,7 +32,8 @@ ImU32 trackColour(int t) {
 
 // One VU bar: LED segments, green to amber to red, with a falling needle.
 void vuBar(ImDrawList* d, ImVec2 a, ImVec2 b, float& needle, float peak) {
-    needle = std::max(peak, needle * 0.93f);
+    float fall = std::pow(10.0f, -90.0f * ImGui::GetIO().DeltaTime / 20.0f);    // 90 dB a second at any frame rate
+    needle = std::max(peak, needle * fall);
     float db = 20.0f * std::log10(std::max(needle, 1e-5f));
     float level = std::clamp((db + 48.0f) / 48.0f, 0.0f, 1.0f);
     d->AddRectFilled(a, b, LO);
@@ -46,10 +47,19 @@ void vuBar(ImDrawList* d, ImVec2 a, ImVec2 b, float& needle, float peak) {
 
 void timelineView() {
     ImGui::Checkbox("Snap", &snap); ImGui::SameLine();
-    ImGui::SetNextItemWidth(70); ImGui::DragFloat("BPM", &bpm, 0.5f, 40, 240, "%.0f"); ImGui::SameLine();
-    ImGui::SetNextItemWidth(120); ImGui::SliderFloat("Zoom", &pps, 10, 600, "%.0f", ImGuiSliderFlags_Logarithmic); ImGui::SameLine();
+    ImGui::Checkbox("Time stretch", &timeStretch); ImGui::SameLine();
+    // steppers: the +/- buttons change by the step, typing works too
+    ImGui::SetNextItemWidth(105); ImGui::InputFloat("BPM", &bpm, 1.0f, 10.0f, "%.1f"); bpm = std::clamp(bpm, 40.0f, 240.0f); ImGui::SameLine();
+    if (ImGui::Button("Find BPM")) {
+        if (hasSel()) { Buffer a = clipAudio(tracks[selTrack].clips[selClip]); detectTempo(a->data(), a->size() / 2, SR); }
+        else status = "Click a clip first";
+    }
+    ImGui::SameLine(); if (ImGui::Button("/2")) bpm = std::max(40.0f, bpm / 2);
+    ImGui::SameLine(); if (ImGui::Button("x2")) bpm = std::min(240.0f, bpm * 2);
+    ImGui::SameLine(); ImGui::SetNextItemWidth(130);
+    if (ImGui::Combo("Click", &metroMode, "Off\0On\0Count-in only\0")) savePrefs();
+    ImGui::SetNextItemWidth(90); ImGui::InputFloat("Zoom", &pps, 10.0f, 50.0f, "%.0f"); pps = std::clamp(pps, 10.0f, 600.0f);
     float total = (float)std::max(projectEnd(), cursorFrame()) / SR + 10;
-    ImGui::SetNextItemWidth(-60); ImGui::SliderFloat("Scroll", &scrollSec, 0, total, "%.1fs");
 
     ImDrawList* d = ImGui::GetWindowDrawList();
     ImVec2 origin = ImGui::GetCursorScreenPos();
@@ -125,10 +135,11 @@ void timelineView() {
 
         // min/max peaks, one per 256 frames, for audio starting at `start`
         // `origin` is the timeline frame where the audio's first frame would sit (a trimmed clip starts before its window)
-        auto wave = [&](const std::vector<std::pair<float, float>>& peaks, long long origin, float x0, float x1, ImU32 colour) {
+        // `scale` is source frames per timeline frame (1 unless the clip is stretched)
+        auto wave = [&](const std::vector<std::pair<float, float>>& peaks, double origin, double scale, float x0, float x1, ImU32 colour) {
             float wmid = (a.y + b.y) / 2 + 6, amp = (h - 26) / 2;
             for (float x = std::max(x0, laneX); x < std::min(x1, lb.x); x += 1) {
-                long long f0 = (long long)frameAt(x) - origin, f1 = (long long)frameAt(x + 1) - origin;
+                double f0 = ((double)frameAt(x) - origin) * scale, f1 = ((double)frameAt(x + 1) - origin) * scale;
                 size_t from = f0 > 0 ? (size_t)f0 / 256 : 0, to = f1 > 0 ? (size_t)f1 / 256 : 0;
                 float lo = 0, hi = 0;
                 for (size_t p = from; p <= to && p < peaks.size(); p++) { lo = std::min(lo, peaks[p].first); hi = std::max(hi, peaks[p].second); }
@@ -143,7 +154,8 @@ void timelineView() {
             bool sel = (t == selTrack && i == selClip) || isGroupedDoc(c.doc.get());
             d->AddRectFilledMultiColor(ImVec2(x0, a.y + 2), ImVec2(x1, b.y - 2),
                                        shade(col, 0.8f), shade(col, 0.8f), shade(col, 0.38f), shade(col, 0.38f));
-            wave(cached(*c.doc).peaks, (long long)c.start - (long long)c.trimIn, x0, x1, shade(col, 1.45f));
+            double r = c.stretchLen ? (double)winLen(c) / c.stretchLen : 1.0;     // source frames per timeline frame
+            wave(cached(*c.doc).peaks, c.start - c.trimIn / r, r, x0, x1, shade(col, 1.45f));
             d->AddText(ImVec2(std::max(x0, laneX) + 4, a.y + 5), LABEL, c.doc->name.c_str());
             if (sel) d->AddRect(ImVec2(x0, a.y + 1), ImVec2(x1, b.y - 1), IM_COL32(255, 236, 170, 255), 0, 0, 2.0f);
             else bevel(d, ImVec2(x0, a.y + 2), ImVec2(x1, b.y - 2), false);
@@ -151,7 +163,7 @@ void timelineView() {
         if (recording && t == armed) {
             float x0 = xOf(recAt), x1 = xOf(recAt + take.size() / 2);
             d->AddRectFilled(ImVec2(x0, a.y + 2), ImVec2(x1, b.y - 2), IM_COL32(80, 24, 22, 255));
-            wave(takePeaks, (long long)recAt, x0, x1, IM_COL32(255, 110, 95, 255));
+            wave(takePeaks, (double)recAt, 1.0, x0, x1, IM_COL32(255, 110, 95, 255));
         }
         d->PopClipRect();
         bevel(d, la, lb, true);
@@ -174,10 +186,10 @@ void timelineView() {
             ImGuiIO& io = ImGui::GetIO();
             bool left = false;
             int edge = edgeAt(io.MousePos.x, left);
-            if (edge >= 0) {                        // drag the end: trims this clip without touching its audio
+            if (edge >= 0) {                        // drag an end: left trims, right stretches; the audio itself is never cut
                 TClip& c = tr.clips[edge];
                 trimT = t; trimC = edge; trimLeft = left; trimMoved = false;
-                trimStart0 = c.start; trimIn0 = c.trimIn; trimLen0 = clipLen(c);
+                trimStart0 = c.start; trimIn0 = c.trimIn; trimLen0 = winLen(c); trimVis0 = clipLen(c);
                 trimFull = cached(*c.doc).audio->size() / 2;
                 selTrack = t; selClip = edge; groupSel.assign(1, c.doc.get());
             } else {
@@ -277,13 +289,28 @@ void timelineView() {
             TClip& c = tracks[trimT].clips[trimC];
             long long f = (long long)snapped(frameAt(ImGui::GetIO().MousePos.x));
             if (trimLeft) {
-                long long lo = -(long long)std::min(trimIn0, trimStart0), hi = (long long)trimLen0 - 1;
+                // cut the start: the window and the stretched length shrink together, so the speed stays the same
+                double r0 = (double)trimLen0 / std::max<size_t>(1, trimVis0);
+                long long lo = -(long long)std::min((double)trimIn0 / r0, (double)trimStart0), hi = (long long)trimVis0 - 1;
                 long long delta = std::clamp(f - (long long)trimStart0, lo, hi);
+                long long sd = std::llround(delta * r0);
+                long long win = std::max(1LL, (long long)trimLen0 - sd);
                 c.start = (size_t)((long long)trimStart0 + delta);
-                c.trimIn = (size_t)((long long)trimIn0 + delta);
-                c.trimLen = (size_t)((long long)trimLen0 - delta);
+                c.trimIn = (size_t)std::max(0LL, (long long)trimIn0 + sd);
+                c.trimLen = (size_t)win;
+                long long vis = (long long)trimVis0 - delta;
+                c.stretchLen = vis == win ? 0 : (size_t)vis;
             } else {
-                c.trimLen = (size_t)std::clamp(f - (long long)trimStart0, 1LL, (long long)(trimFull - trimIn0));
+                if (timeStretch) {
+                    // stretch: the window plays across the length the mouse sets (snapped to the grid if Snap is on), pitch kept
+                    long long vis = std::clamp(f - (long long)trimStart0, std::max(1LL, (long long)trimLen0 / 8), (long long)trimLen0 * 8);
+                    c.stretchLen = vis == (long long)trimLen0 ? 0 : (size_t)vis;
+                    c.keepPitch = true;
+                } else {
+                    // truncate: cut the end at the mouse, no stretch
+                    c.stretchLen = 0;
+                    c.trimLen = (size_t)std::clamp(f - (long long)trimStart0, 1LL, (long long)(trimFull - trimIn0));
+                }
             }
             mtModified = true;
         }
@@ -292,7 +319,20 @@ void timelineView() {
     float x = xOf(cursorFrame());
     float rowsH = trackTop((int)tracks.size());
     if (x >= laneX) d->AddRectFilled(ImVec2(x, top.y), ImVec2(x + 1.5f, top.y + rowsH), AMBER);
-    ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + rowsH));
+    // horizontal scroll bar under the lanes: a real child window with its own bar, kept in step with scrollSec
+    float barH = ImGui::GetStyle().ScrollbarSize + 2;
+    ImGui::SetCursorScreenPos(ImVec2(laneX, top.y + rowsH));
+    float barW = std::max(10.0f, top.x + width - 14 - laneX);      // the lanes' width
+    ImGui::BeginChild("hscroll", ImVec2(barW, barH), false,
+                      ImGuiWindowFlags_HorizontalScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::Dummy(ImVec2(std::max(barW, total * pps), 1));
+    static float lastBarX = 0;
+    float cur = ImGui::GetScrollX();
+    if (std::fabs(cur - lastBarX) > 0.5f) scrollSec = std::max(0.0f, cur / pps);   // the bar was dragged
+    ImGui::SetScrollX(scrollSec * pps);
+    lastBarX = scrollSec * pps;
+    ImGui::EndChild();
+    ImGui::SetCursorScreenPos(ImVec2(top.x, top.y + rowsH + barH));
     ImGui::Dummy(ImVec2(1, 1));
     ImGui::EndChild();
     refreshVoices();

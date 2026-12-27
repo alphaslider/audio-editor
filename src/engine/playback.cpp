@@ -7,10 +7,12 @@ void audioCallback(void*, Uint8* stream, int bytes) {
     SDL_memset(stream, 0, bytes);
     stamp = SDL_GetPerformanceCounter();
     uint64_t before = fed;
+    size_t counted = 0;                                   // frames of this block taken by the count-in
+    if (playing && mtPlaying) counted = done = countInBlock(out, want);
     while (playing && done < want) {
         size_t at = playPos;
         if (at >= playEnd) {
-            if (looping && playEnd > playStart) { playPos = playStart; continue; }
+            if ((looping || previewLoop) && playEnd > playStart) { playPos = playStart; continue; }
             playing = false; break;
         }
         size_t pos = 0, copied = 0;
@@ -32,7 +34,8 @@ void audioCallback(void*, Uint8* stream, int bytes) {
         }
         done += copied; playPos = at + copied;
     }
-    lastBlock = done; fed = before + done;
+    size_t played = done - counted;
+    lastBlock = played; fed = before + played;
     float gain = std::pow(10.0f, monitorDb / 20.0f);
     for (size_t i = 0; i < done * 2; i++) out[i] = std::clamp(out[i] * gain, -1.0f, 1.0f);
     // channel mutes, and the master meters that the editor shows
@@ -44,6 +47,7 @@ void audioCallback(void*, Uint8* stream, int bytes) {
         pl = std::max(pl, std::fabs(l)); pr = std::max(pr, std::fabs(r));
     }
     raisePeak(masterL, pl); raisePeak(masterR, pr);
+    if (playing && mtPlaying && played) songClicks(out + counted * 2, played, playPos - played);
 }
 
 bool ensureDevice(int rate) {
@@ -81,6 +85,8 @@ void play() {
 void stop() {
     if (dev) SDL_LockAudioDevice(dev);
     playing = false;
+    previewLoop = false;
+    countLeft = 0;
     if (dev) SDL_UnlockAudioDevice(dev);
 }
 

@@ -18,7 +18,7 @@ void timeDisplay(ImDrawList* d, ImVec2 at, double seconds, bool hot) {
     long ms = (long)(seconds * 1000);
     char text[16];
     snprintf(text, sizeof text, "%02ld:%02ld.%03ld", ms / 60000 % 100, ms / 1000 % 60, ms % 1000);
-    ImU32 on = hot ? RED : AMBER;
+    ImU32 on = hot ? IM_COL32(255, 80, 70, 255) : IM_COL32(150, 255, 195, 255);
     float x = at.x + 12;
     for (const char* c = text; *c; c++) {
         if (*c >= '0' && *c <= '9') { digit(d, ImVec2(x, at.y + 5), *c - '0', on); x += 17; }
